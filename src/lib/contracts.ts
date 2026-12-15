@@ -335,26 +335,7 @@ export const mailDiscoverySchema = z.object({
   })
 });
 
-export const inboundReceivedEventSchema = z.object({
-  id: z.string(), apiVersion: z.literal("2026-09-01"), type: z.literal("inbound.received"), occurredAt: iso,
-  data: z.object({
-    authorDate: iso.nullable(),
-    ingressReceivedAt: iso.nullable(),
-    readyAt: iso.nullable(),
-    inboundMessageId: z.string(),
-    serviceId: z.string(),
-    envelopeRecipients: z.array(z.string()),
-    messageId: nullableText,
-    replyTo: z.array(z.string()),
-    inReplyTo: nullableText,
-    references: z.array(z.string()),
-    from: z.string(),
-    to: z.array(z.string()),
-    cc: z.array(z.string()),
-    subject: z.string(),
-    attachments: z.array(z.object({ fileName: z.string(), contentType: z.string(), size: z.number() })),
-  }),
-});
+export { inboundReceivedEventSchema } from "@/contracts/callbacks";
 
 export const inboundChangeSchema = z.object({
   id: z.string(),

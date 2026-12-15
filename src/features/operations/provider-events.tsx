@@ -1,5 +1,5 @@
 "use client";
-import { ActionButton,type Data,DataTable,date,JsonPreview,rows,StatusTag,TableCard,value } from "@/components/admin-console-shared";
+import { ActionButton,type Data,DataTable,date,JsonPreview,StatusTag,TableCard,value } from "@/components/admin-console-shared";
 import styles from "@/components/admin-views.module.css";
 import { Space,Typography } from "@arco-design/web-react";
 import { IconRotateLeft } from "@arco-design/web-react/icon";
@@ -8,8 +8,8 @@ export function Events({ data }: { data: Data }) {
   return (
     <Space direction="vertical" size="large" className={styles.stack}>
       <TableCard title="Raw provider events">
-        <DataTable
-          data={rows(data.rawEvents)}
+        <DataTable pagination={false} searchable={false}
+          data={(data.rawEvents ?? [])}
           minWidth="980px"
           columns={[
             { title: "Native type", render: (_, event) => <Typography.Text code>{value(event, "native_type")}</Typography.Text> },
@@ -23,8 +23,8 @@ export function Events({ data }: { data: Data }) {
         />
       </TableCard>
       <TableCard title="Canonical delivery events">
-        <DataTable
-          data={rows(data.canonicalEvents)}
+        <DataTable pagination={false} searchable={false}
+          data={(data.canonicalEvents ?? [])}
           minWidth="900px"
           columns={[
             { title: "Type", render: (_, event) => <Typography.Text>{eventLabel(value(event, "event_type"))}</Typography.Text> },

@@ -132,8 +132,8 @@ describe("durable message pipeline", () => {
     const oldExternalId = crypto.randomUUID();
     await markAccepted(first.attemptId, oldExternalId);
     await applyCanonicalEvent("pa_mock", null, { id: crypto.randomUUID(), externalMessageId: oldExternalId, recipient: request.to[0].email, type: "delivered", occurredAt: new Date(), metadata: {} });
-    const historicCallback = (await query<{ payload: { data: { lifecycle: string; attemptId: string } } }>("SELECT c.payload FROM callback_deliveries c JOIN delivery_events e ON e.id=c.delivery_event_id WHERE e.delivery_id=$1 AND e.event_type='delivered'", [delivery.id])).rows[0];
-    expect(historicCallback.payload.data).toMatchObject({ lifecycle: "delivered", attemptId: first.attemptId });
+    const historicCallback = (await query<{ payload: { data: { deliveryId: string; attemptId: string } } }>("SELECT c.payload FROM callback_deliveries c JOIN delivery_events e ON e.id=c.delivery_event_id WHERE e.delivery_id=$1 AND e.event_type='delivered'", [delivery.id])).rows[0];
+    expect(historicCallback.payload.data).toEqual({ messageId: accepted.message.id, deliveryId: delivery.id, attemptId: first.attemptId });
     expect((await query<{ lifecycle_status: string; current_attempt_id: string }>("SELECT lifecycle_status,current_attempt_id FROM deliveries WHERE id=$1", [delivery.id])).rows[0]).toEqual({ lifecycle_status: "submitting", current_attempt_id: second.attemptId });
   });
 
@@ -608,7 +608,9 @@ describe("durable message pipeline", () => {
       type: "test.dead_letter",
       data: {}
     }]);
-    await deadLetterCallback(id, "fixture failure");
+    const exhaustedJob = "out_" + crypto.randomUUID();
+    await query("INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,payload,status) VALUES($1,'callback',$2,'callback.requested',$3,'published')", [exhaustedJob,id,{callbackDeliveryId:id}]);
+    await deadLetterCallback(id, "fixture failure", exhaustedJob);
     expect((await query<{
       status: string
     }>("SELECT status FROM callback_deliveries WHERE id=$1", [id])).rows[0].status).toBe("dead_letter");
@@ -695,6 +697,9 @@ describe("durable message pipeline", () => {
     if (!first || "reconcileAttemptId" in first) throw new Error("Expected first attempt");
     await markDeterminateFailure(first.attemptId, { category: "provider", code: "PROVIDER_UNAVAILABLE", message: "Fixture outage" }, true);
     expect((await query<{ status: string }>("SELECT status FROM submissions WHERE id=$1", [first.submissionId])).rows[0].status).toBe("deferred");
+    // Queue replay cannot bypass the business execution deadline.
+    expect(await prepareRecipientSubmission(delivery.id)).toBeNull();
+    await query("UPDATE submissions SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE id=$1", [first.submissionId]);
     const second = await prepareRecipientSubmission(delivery.id);
     if (!second || "reconcileAttemptId" in second) throw new Error("Expected retry attempt");
     expect(second.attemptNumber).toBe(2);
@@ -733,7 +738,7 @@ describe("durable message pipeline", () => {
       await query("DELETE FROM provider_accounts WHERE id=$1", [alternateAccount]);
     }
   });
-  it("holds the sending binding stable while the provider call is in flight", async () => {
+  it("releases account and permission locks after final authorization before network I/O", async () => {
     const accepted = await acceptMessage({ identity, idempotencyKey: crypto.randomUUID(), input: request });
     messageIds.push(accepted.message.id);
     const delivery = (await query<{ id: string }>("SELECT id FROM deliveries WHERE message_id=$1", [accepted.message.id])).rows[0];
@@ -744,9 +749,9 @@ describe("durable message pipeline", () => {
     const entered = new Promise<void>(resolve => { enter = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });
     const send = vi.spyOn(providerRegistry("mock").sender, "send").mockImplementationOnce(async () => {
+      await submissionPolicy()?.beforeSend();
       enter();
       await gate;
-      await submissionPolicy()?.beforeSend();
       return { outcome: "accepted", externalMessageId: crypto.randomUUID() };
     });
     let update: Promise<unknown> | undefined;
@@ -755,8 +760,9 @@ describe("durable message pipeline", () => {
       await entered;
       let changed = false;
       update = query("UPDATE service_domain_bindings SET outbound_provider_identity_id=NULL WHERE id='sdb_atlas'").then(() => { changed = true; });
-      await new Promise(resolve => setTimeout(resolve, 30));
-      expect(changed).toBe(false);
+      await update;
+      expect(changed).toBe(true);
+      await query("SELECT id FROM provider_accounts WHERE id='pa_mock' FOR UPDATE NOWAIT");
       release();
       await expect(sending).resolves.toMatchObject({ outcome: "accepted" });
       await update;

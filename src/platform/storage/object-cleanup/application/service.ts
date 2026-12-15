@@ -20,7 +20,11 @@ export interface ObjectCleanupRepository {
 
   removeClaim(key: string): Promise<void>;
 
-  recordFailure(key: string, message: string): Promise<void>;
+  startDeletion(key: string): Promise<string>;
+
+  completeDeletion(key: string, token: string): Promise<boolean>;
+
+  recordFailure(key: string, token: string, message: string): Promise<void>;
 }
 
 export function createObjectCleanupService(dependencies: {
@@ -47,21 +51,25 @@ export function createObjectCleanupService(dependencies: {
     if (!apply)
       return result;
     for (const key of candidates) {
+      let token: string | undefined;
       try {
-        const applied = await dependencies.unitOfWork.run(async (repository) => {
-          if (!await repository.claim(key))
-            return false;
-          if (!await repository.isReferenced(key))
-            await dependencies.deleteObject(key);
-          await repository.removeClaim(key);
-          return true;
+        token = await dependencies.unitOfWork.run(async repository => {
+          if (!await repository.claim(key)) return undefined;
+          if (await repository.isReferenced(key)) {
+            await repository.removeClaim(key);
+            result.applied++;
+            return undefined;
+          }
+          return repository.startDeletion(key);
         });
-        if (applied)
-          result.applied++;
+        if (!token) continue;
+        // Key retirement and the claim commit before storage I/O. Keys are never reusable.
+        await dependencies.deleteObject(key);
+        if (await dependencies.repository.completeDeletion(key, token)) result.applied++;
       } catch (error) {
         result.failed++;
         const message = error instanceof Error ? error.message : "Object deletion failed";
-        await dependencies.repository.recordFailure(key, message.slice(0, 2000));
+        if (token) await dependencies.repository.recordFailure(key, token, message.slice(0, 2000));
         dependencies.log(key, message);
       }
     }

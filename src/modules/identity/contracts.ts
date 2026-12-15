@@ -10,10 +10,3 @@ export type ServiceIdentity = {
   rateLimitPerMinute: number;
   suppressionManagement?: boolean
 };
-
-export class ContentConflictError extends Error {
-  constructor(public code: "CONTENT_BUSY" | "CONTENT_SHARED") {
-    super(code);
-  }
-}
-

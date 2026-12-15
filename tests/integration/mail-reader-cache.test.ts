@@ -10,7 +10,7 @@ afterAll(async () => { await db().end(); });
 async function seed(): Promise<ReaderCacheIdentity> {
   const id = await persistInbound({ providerAccountId: "pa_mock", webhookEndpointId: "pwe_mock", rawEventId: null!,
     message: { externalMessageId: `reader-${randomUUID()}`, from: "sender@example.test", to: ["inbox@mail.atlas.test"], cc: [], bcc: [], subject: "Reader cache fixture",
-      html: "<p>Original source</p>", text: "Original text", textProvenance: "AUTHORED", attachments: [], envelopeRecipients: ["inbox@mail.atlas.test"], receivedAt: new Date() } });
+      html: "<p>Original source</p>", text: "Original text", textProvenance: "AUTHORED", attachments: [], envelopeRecipients: ["inbox@mail.atlas.test"] } });
   return { kind: "INBOUND", id, revision: "a".repeat(64), resourceId: "resource_1" };
 }
 async function seedOutbound():Promise<{key:ReaderCacheIdentity;messageId:string}> {

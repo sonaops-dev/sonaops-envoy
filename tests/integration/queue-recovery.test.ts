@@ -48,6 +48,82 @@ afterAll(async () => {
 });
 
 describe("PostgreSQL queue / transactional outbox handoff", () => {
+  it("claims distinct work across replicas and fences acknowledgements after lease expiry", async () => {
+    const { dispatchRepository } = await import("@/platform/outbox/infrastructure/outbox.repository");
+    await query(`INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,payload)
+      SELECT 'lease-'||n,'submission','missing-'||n,'submission.requested',jsonb_build_object('submissionId','missing-'||n)
+      FROM generate_series(1,20) n`);
+    try {
+      const repo = dispatchRepository(db());
+      const [first, second] = await Promise.all([repo.claimPending(10), repo.claimPending(10)]);
+      expect(first).toHaveLength(10); expect(second).toHaveLength(10);
+      expect(new Set([...first,...second].map(row=>row.id)).size).toBe(20);
+      const old = first[0];
+      expect(await repo.claimPending(1)).toEqual([]);
+      await query("UPDATE outbox_events SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [old.id]);
+      const [reclaimed] = await repo.claimPending(1);
+      expect(reclaimed.id).toBe(old.id); expect(reclaimed.lease_token).not.toBe(old.lease_token);
+      expect(await repo.markPublished(old.id, old.lease_token)).toBe(false);
+      expect(await repo.recordPublicationFailure(old.id, old.lease_token)).toBeNull();
+      expect(await repo.markPublished(reclaimed.id, reclaimed.lease_token)).toBe(true);
+    } finally { await query("DELETE FROM outbox_events WHERE id LIKE 'lease-%'"); }
+  });
+
+  it("publishes bounded batches concurrently across replicas without holding database sessions", async () => {
+    const { createOutboxService } = await import("@/platform/outbox/application/service");
+    const { dispatchSession, recoverySession, outboxReads, retryUnitOfWork } = await import("@/platform/outbox/infrastructure/outbox.repository");
+    await query(`INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,payload)
+      SELECT 'parallel-'||n,'submission','missing-'||n,'submission.requested',jsonb_build_object('submissionId','missing-'||n)
+      FROM generate_series(1,20) n`);
+    let active = 0, peak = 0;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve=>{ release=resolve; });
+    const ids: string[] = [];
+    const service = createOutboxService({
+      dispatch:dispatchSession,recovery:recoverySession,reads:outboxReads,retries:retryUnitOfWork,
+      jobs:{async publish(event){ids.push(event.id); active++;peak=Math.max(peak,active);await gate;active--;},async find(){return null;}},
+      async recordWorkflowFailure(){},async markReconciled(){},createId:()=>crypto.randomUUID(),log:()=>{},
+    });
+    const calls=Promise.all([service.dispatchOutboxBatch(10),service.dispatchOutboxBatch(10)]);
+    try {
+      await vi.waitFor(()=>expect(active).toBe(16));
+      release();
+      expect(await calls).toEqual([10,10]);
+      expect(peak).toBe(16);expect(new Set(ids).size).toBe(20);
+    } finally { release();await calls;await query("DELETE FROM outbox_events WHERE id LIKE 'parallel-%'"); }
+  });
+
+  it("continues the recovery scan from a durable cursor after assembly is recreated", async () => {
+    const { createRecoveryService } = await import("@/platform/outbox/application/recovery");
+    const { dispatchSession, recoverySession, outboxReads, retryUnitOfWork } = await import("@/platform/outbox/infrastructure/outbox.repository");
+    await recoverySession.run(repo=>repo.saveCursor(undefined));
+    await query(`INSERT INTO deliveries(id,message_id,recipient_email,recipient_role) VALUES
+      ('cursor-a','m','a@queue.test','to'),('cursor-b','m','b@queue.test','cc');
+      INSERT INTO submissions(id,message_id,status,updated_at) VALUES
+      ('cursor-a','m','queued',now()-interval '5 minutes'),('cursor-b','m','queued',now()-interval '5 minutes');
+      INSERT INTO submission_deliveries(submission_id,delivery_id) VALUES('cursor-a','cursor-a'),('cursor-b','cursor-b');
+      UPDATE deliveries SET current_submission_id=id WHERE id IN ('cursor-a','cursor-b');
+      INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,payload,status,created_at)
+      VALUES('cursor-a-job','submission','cursor-a','submission.requested','{"submissionId":"cursor-a"}','published',now()-interval '5 minutes'),
+      ('cursor-b-job','submission','cursor-b','submission.requested','{"submissionId":"cursor-b"}','published',now()-interval '5 minutes')`);
+    const assemble = () => createRecoveryService({
+      dispatch:dispatchSession,recovery:recoverySession,reads:outboxReads,retries:retryUnitOfWork,
+      jobs:{async publish(){},async find(_type,id){return id==="cursor-a-job" ? {async state(){return "waiting";},async remove(){}} : null;}},
+      async recordWorkflowFailure(){},async markReconciled(){},createId:()=>crypto.randomUUID(),log:()=>{},
+    });
+    try {
+      expect(await assemble()(1)).toBe(0);
+      expect(await recoverySession.run(repo=>repo.readCursor())).toEqual({type:"submission",id:"cursor-a"});
+      expect(await assemble()(1)).toBe(1);
+      expect((await query("SELECT id FROM outbox_events WHERE aggregate_id='cursor-b' AND status='pending'")).rowCount).toBe(1);
+    } finally {
+      await query("DELETE FROM outbox_events WHERE aggregate_id IN ('cursor-a','cursor-b')");
+      await query("DELETE FROM submissions WHERE id IN ('cursor-a','cursor-b')");
+      await query("DELETE FROM deliveries WHERE id IN ('cursor-a','cursor-b')");
+      await recoverySession.run(repo=>repo.saveCursor(undefined));
+    }
+  });
+
   it("retries transient jobs with backoff on PostgreSQL", async () => {
     let attempts = 0;
     const worker = createQueueWorker(DELIVERY_QUEUE, async job => {

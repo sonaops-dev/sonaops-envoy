@@ -4,17 +4,23 @@ export function createOutboxService(dependencies: OutboxDependencies) {
   async function dispatchOutboxBatch(limit = 100): Promise<number> {
     return await dependencies.dispatch.run(async (repository) => {
       let published = 0;
-      for (const event of await repository.listPending(Math.max(1, Math.min(limit, 500)))) {
-        try {
-          await dependencies.jobs.publish(event);
-          await repository.markPublished(event.id);
-          published++;
-        } catch (error) {
-          const status = await repository.recordPublicationFailure(event.id);
-          if (status === "failed" && event.event_type === "submission.requested")
-            await dependencies.recordWorkflowFailure(event.payload.submissionId);
-          dependencies.log("Failed to publish outbox event", event.id, error);
-        }
+      let remaining = Math.max(1, Math.min(limit, 500));
+      while (remaining > 0) {
+        // Claim only immediately executable work so queued publications do not consume their own lease.
+        const pending = await repository.claimPending(Math.min(8, remaining));
+        if (!pending.length) break;
+        remaining -= pending.length;
+        await Promise.all(pending.map(async event => {
+          try {
+            await dependencies.jobs.publish(event);
+            if (await repository.markPublished(event.id, event.lease_token)) published++;
+          } catch (error) {
+            const status = await repository.recordPublicationFailure(event.id, event.lease_token);
+            if (status === "failed" && event.event_type === "submission.requested")
+              await dependencies.recordWorkflowFailure(event.payload.submissionId);
+            dependencies.log("Failed to publish outbox event", event.id, error);
+          }
+        }));
       }
       return published;
     }) ?? 0;

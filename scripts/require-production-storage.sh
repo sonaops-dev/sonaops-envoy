@@ -2,6 +2,14 @@
 set -eu
 
 if [ "${NODE_ENV:-}" = production ]; then
+  # Only the exact schema setup command runs without application/storage secrets.
+  if [ "$#" -eq 3 ] && [ "$1" = node ] && [ "$2" = node_modules/tsx/dist/cli.mjs ] && [ "$3" = scripts/migrate.ts ]; then
+    if [ -z "${DATABASE_URL:-}" ]; then
+      echo 'Migration requires DATABASE_URL in .env.production.' >&2
+      exit 1
+    fi
+    exec "$@"
+  fi
   if [ "${OBJECT_STORAGE_DRIVER:-}" != s3 ]; then
     echo 'Production requires OBJECT_STORAGE_DRIVER=s3; local storage is not shared by Web and Worker.' >&2
     exit 1

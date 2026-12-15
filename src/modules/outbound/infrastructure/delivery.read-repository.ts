@@ -161,7 +161,7 @@ type PublicEventRow = {
 export function publicEvent(row: PublicEventRow) {
   const payload = row.canonical_payload;
   const bounce = payload.bounce && typeof payload.bounce === "object" ? payload.bounce as Record<string, unknown> : null;
-  const diagnostic = payload.diagnostic ?? (payload.metadata && typeof payload.metadata === "object" ? (payload.metadata as Record<string, unknown>).diagnostic : undefined);
+  const diagnostic = (payload.metadata && typeof payload.metadata === "object" ? (payload.metadata as Record<string, unknown>).diagnostic : undefined);
   return {
     id: row.id, messageId: row.message_id, deliveryId: row.delivery_id,
     ...(row.submission_id ? { submissionId: row.submission_id } : {}),

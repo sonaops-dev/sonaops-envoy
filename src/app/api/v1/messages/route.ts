@@ -36,7 +36,7 @@ export const POST = serviceRoute(async (request, identity) => {
   return Response.json(accepted.message, {
     status: 202,
     headers: {
-      Location: `/api/v2/messages/${accepted.message.id}`,
+      Location: `/api/v1/messages/${accepted.message.id}`,
       "X-Envoy-Idempotent-Replay": String(accepted.duplicate)
     }
   });

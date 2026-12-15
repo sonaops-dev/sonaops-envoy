@@ -1,6 +1,7 @@
+import { adminSessions } from "@/modules/identity/public";
 import { jwtVerify, SignJWT } from "jose";
 import { cookies } from "next/headers";
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { trustedProxyEnabled } from "@/platform/network";
 
 const COOKIE_NAME = "envoy_admin_session";
@@ -14,6 +15,13 @@ function secret() {
   return new TextEncoder().encode(value ?? "envoy-local-session-secret-change-before-production");
 }
 
+function credentialRevision() {
+  const email = process.env.ENVOY_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.ENVOY_ADMIN_PASSWORD;
+  if (!email || !password) throw new Error("Explicit administrator credentials are required");
+  return createHmac("sha256", secret()).update(JSON.stringify([email, password])).digest("hex");
+}
+
 export function sessionCookieIsSecure(request: Request) {
   if (trustedProxyEnabled()) {
     const forwardedProtocol = request.headers.get("x-forwarded-proto")?.split(",", 1)[0]?.trim().toLowerCase();
@@ -23,12 +31,16 @@ export function sessionCookieIsSecure(request: Request) {
 }
 
 export async function createAdminSession(email: string, request: Request) {
-  const token = await new SignJWT({ role: "admin" })
+  const sessionId = randomUUID();
+  const subject = email.trim().toLowerCase();
+  const token = await new SignJWT({ role: "admin", credentialRevision: credentialRevision() })
+    .setJti(sessionId)
     .setProtectedHeader({ alg: "HS256" })
-    .setSubject(email)
+    .setSubject(subject)
     .setIssuedAt()
     .setExpirationTime(`${MAX_AGE}s`)
     .sign(secret());
+  await adminSessions.create(sessionId, subject, new Date(Date.now() + MAX_AGE * 1000));
   const store = await cookies();
   store.set(COOKIE_NAME, token, {
     httpOnly: true,
@@ -40,7 +52,13 @@ export async function createAdminSession(email: string, request: Request) {
 }
 
 export async function deleteAdminSession() {
-  (await cookies()).delete(COOKIE_NAME);
+  const store = await cookies();
+  const token = store.get(COOKIE_NAME)?.value;
+  if (token) {
+    const verified = await jwtVerify(token, secret(), { algorithms: ["HS256"] }).catch(() => null);
+    if (verified?.payload.jti) await adminSessions.revoke(verified.payload.jti);
+  }
+  store.delete(COOKIE_NAME);
 }
 
 export async function getAdminSession() {
@@ -48,7 +66,10 @@ export async function getAdminSession() {
   if (!token) return null;
   try {
     const verified = await jwtVerify(token, secret(), { algorithms: ["HS256"] });
-    if (verified.payload.role !== "admin" || !verified.payload.sub) return null;
+    if (verified.payload.role !== "admin" || !verified.payload.sub || !verified.payload.jti ||
+      verified.payload.sub !== process.env.ENVOY_ADMIN_EMAIL?.trim().toLowerCase() ||
+      verified.payload.credentialRevision !== credentialRevision()) return null;
+    if (!await adminSessions.exists(verified.payload.jti, verified.payload.sub)) return null;
     return { email: verified.payload.sub };
   } catch {
     return null;

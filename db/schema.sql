@@ -42,6 +42,12 @@ EXCEPTION WHEN OTHERS THEN RETURN false;
 END $$;
 
 
+CREATE TABLE "admin_sessions" (
+	"id" text PRIMARY KEY NOT NULL,
+	"subject" text NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL
+);
+
 CREATE TABLE "service_credentials" (
 	"id" text PRIMARY KEY NOT NULL,
 	"service_id" text NOT NULL,
@@ -129,6 +135,16 @@ CREATE TABLE "provider_identities" (
 	CONSTRAINT "provider_identities_sending_domain_id_provider_account_id_key" UNIQUE("sending_domain_id","provider_account_id"),
 	CONSTRAINT "provider_identities_sync_failures_check" CHECK (sync_failures >= 0),
 	CONSTRAINT "provider_identities_status_check" CHECK (status = ANY (ARRAY['pending'::text, 'verified'::text, 'failed'::text, 'disabled'::text]))
+);
+
+CREATE TABLE "provider_usage_counters" (
+	"provider_account_id" text NOT NULL,
+	"period_kind" text NOT NULL,
+	"period_start" date NOT NULL,
+	"recipient_count" bigint DEFAULT 0 NOT NULL,
+	CONSTRAINT "provider_usage_counters_pkey" PRIMARY KEY("provider_account_id","period_kind","period_start"),
+	CONSTRAINT "provider_usage_period_check" CHECK (period_kind IN ('day','month')),
+	CONSTRAINT "provider_usage_count_check" CHECK (recipient_count >= 0)
 );
 
 CREATE TABLE "provider_webhook_endpoints" (
@@ -302,6 +318,7 @@ CREATE TABLE "raw_provider_events" (
 	"security_version" integer DEFAULT 0 NOT NULL,
 	"processing_attempt_count" integer DEFAULT 0 NOT NULL,
 	"next_attempt_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"claim_generation" bigint DEFAULT 0 NOT NULL,
 	CONSTRAINT "raw_provider_events_provider_account_id_provider_event_id_key" UNIQUE("provider_account_id","provider_event_id"),
 	CONSTRAINT "raw_provider_events_processing_attempt_count_check" CHECK (processing_attempt_count >= 0)
 );
@@ -328,8 +345,10 @@ CREATE TABLE "submission_attempts" (
 	"retry_authorized_by" text,
 	"reconciliation_count" integer DEFAULT 0 NOT NULL,
 	"reconcile_after" timestamp with time zone,
+	"usage_recipient_count" integer NOT NULL,
 	CONSTRAINT "submission_attempts_submission_id_attempt_number_key" UNIQUE("submission_id","attempt_number"),
 	CONSTRAINT "submission_attempts_provider_account_id_external_message_id_key" UNIQUE("provider_account_id","external_message_id"),
+	CONSTRAINT "attempt_usage_recipient_count_check" CHECK (usage_recipient_count >= 0),
 	CONSTRAINT "submission_attempts_diagnostic_check" CHECK (valid_mail_diagnostic(diagnostic)),
 	CONSTRAINT "submission_attempts_attempt_number_check" CHECK (attempt_number > 0),
 	CONSTRAINT "submission_attempts_status_check" CHECK (status = ANY (ARRAY['submitting'::text, 'accepted'::text, 'failed'::text, 'unknown'::text, 'reconciling'::text, 'reconciled'::text])),
@@ -363,6 +382,7 @@ CREATE TABLE "submissions" (
 	"defer_count" integer DEFAULT 0 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"next_attempt_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "submissions_status_check" CHECK (status = ANY (ARRAY['queued'::text, 'submitting'::text, 'accepted'::text, 'deferred'::text, 'unknown'::text, 'failed'::text, 'canceled'::text])),
 	CONSTRAINT "submissions_defer_count_check" CHECK (defer_count >= 0)
 );
@@ -515,7 +535,17 @@ CREATE TABLE "pending_object_deletions" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"last_error" text,
 	"attempt_count" integer DEFAULT 0 NOT NULL,
+	"deletion_started_at" timestamp with time zone,
+	"lease_token" text,
+	"lease_expires_at" timestamp with time zone,
+	CONSTRAINT "object_deletion_lease_pair_check" CHECK ((lease_token IS NULL) = (lease_expires_at IS NULL)),
 	CONSTRAINT "pending_object_deletions_attempt_count_check" CHECK (attempt_count >= 0)
+);
+
+CREATE TABLE "retired_object_keys" (
+	"object_key" text PRIMARY KEY NOT NULL,
+	"retired_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"next_check_at" timestamp with time zone DEFAULT (now()+interval '1 day') NOT NULL
 );
 
 CREATE TABLE "callback_deliveries" (
@@ -536,6 +566,7 @@ CREATE TABLE "callback_deliveries" (
 	"terminated_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"claim_generation" bigint DEFAULT 0 NOT NULL,
 	CONSTRAINT "callback_deliveries_status_check" CHECK (status = ANY (ARRAY['pending'::text, 'delivering'::text, 'delivered'::text, 'retrying'::text, 'dead_letter'::text, 'terminated'::text]))
 );
 
@@ -584,6 +615,12 @@ CREATE TABLE "audit_logs" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 
+CREATE TABLE "outbox_event_archive" (
+	"id" text PRIMARY KEY NOT NULL,
+	"original" jsonb NOT NULL,
+	"archived_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+
 CREATE TABLE "outbox_events" (
 	"id" text PRIMARY KEY NOT NULL,
 	"aggregate_type" text NOT NULL,
@@ -595,7 +632,18 @@ CREATE TABLE "outbox_events" (
 	"available_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"published_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"lease_token" text,
+	"lease_expires_at" timestamp with time zone,
+	CONSTRAINT "outbox_lease_pair_check" CHECK ((lease_token IS NULL) = (lease_expires_at IS NULL)),
 	CONSTRAINT "outbox_events_status_check" CHECK (status = ANY (ARRAY['pending'::text, 'published'::text, 'failed'::text]))
+);
+
+CREATE TABLE "outbox_recovery_cursors" (
+	"name" text PRIMARY KEY NOT NULL,
+	"aggregate_type" text,
+	"aggregate_id" text,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "outbox_recovery_cursor_pair_check" CHECK ((aggregate_type IS NULL) = (aggregate_id IS NULL))
 );
 
 CREATE TABLE "rate_limit_counters" (
@@ -625,7 +673,8 @@ CREATE TABLE "request_logs" (
 
 CREATE TABLE "worker_heartbeats" (
 	"worker_id" text PRIMARY KEY NOT NULL,
-	"last_seen_at" timestamp with time zone DEFAULT now() NOT NULL
+	"last_seen_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"groups" text[] DEFAULT ARRAY[]::text[] NOT NULL
 );
 
 CREATE TABLE "mail_reader_resources" (
@@ -659,6 +708,7 @@ ALTER TABLE "domain_inbound_sources" ADD CONSTRAINT "domain_inbound_sources_prov
 ALTER TABLE "provider_credentials" ADD CONSTRAINT "provider_credentials_provider_account_id_fkey" FOREIGN KEY ("provider_account_id") REFERENCES "public"."provider_accounts"("id") ON DELETE cascade ON UPDATE no action;
 ALTER TABLE "provider_identities" ADD CONSTRAINT "provider_identities_sending_domain_id_fkey" FOREIGN KEY ("sending_domain_id") REFERENCES "public"."sending_domains"("id") ON DELETE cascade ON UPDATE no action;
 ALTER TABLE "provider_identities" ADD CONSTRAINT "provider_identities_provider_account_id_fkey" FOREIGN KEY ("provider_account_id") REFERENCES "public"."provider_accounts"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "provider_usage_counters" ADD CONSTRAINT "provider_usage_account_fk" FOREIGN KEY ("provider_account_id") REFERENCES "public"."provider_accounts"("id") ON DELETE cascade ON UPDATE no action;
 ALTER TABLE "provider_webhook_endpoints" ADD CONSTRAINT "provider_webhook_endpoints_provider_account_id_fkey" FOREIGN KEY ("provider_account_id") REFERENCES "public"."provider_accounts"("id") ON DELETE cascade ON UPDATE no action;
 ALTER TABLE "service_domain_bindings" ADD CONSTRAINT "service_domain_bindings_service_id_fkey" FOREIGN KEY ("service_id") REFERENCES "public"."services"("id") ON DELETE cascade ON UPDATE no action;
 ALTER TABLE "service_domain_bindings" ADD CONSTRAINT "service_domain_bindings_sending_domain_id_fkey" FOREIGN KEY ("sending_domain_id") REFERENCES "public"."sending_domains"("id") ON DELETE cascade ON UPDATE no action;
@@ -736,6 +786,7 @@ CREATE INDEX "inbound_messages_service_stored_cursor" ON "inbound_messages" USIN
 CREATE INDEX "inbound_scan_due" ON "inbound_messages" USING btree ("processing_deadline_at") WHERE (status = 'scanning'::text);
 CREATE INDEX "attachment_safety_due" ON "attachment_safety" USING btree ("scope","next_attempt_at","resource_id") WHERE (status <> ALL (ARRAY['malicious'::text, 'blocked'::text, 'purged'::text]));
 CREATE INDEX "pending_object_deletions_due" ON "pending_object_deletions" USING btree ("available_at");
+CREATE INDEX "retired_objects_due_idx" ON "retired_object_keys" USING btree ("next_check_at","object_key");
 CREATE INDEX "callback_deliveries_pending_idx" ON "callback_deliveries" USING btree ("status","next_attempt_at");
 CREATE UNIQUE INDEX "callback_delivery_event_once" ON "callback_deliveries" USING btree ("endpoint_id","delivery_event_id") WHERE (delivery_event_id IS NOT NULL);
 CREATE UNIQUE INDEX "callback_inbound_event_once" ON "callback_deliveries" USING btree ("endpoint_id","inbound_message_id","event_type") WHERE (inbound_message_id IS NOT NULL);
@@ -743,6 +794,7 @@ CREATE UNIQUE INDEX "callback_submission_event_once" ON "callback_deliveries" US
 CREATE UNIQUE INDEX "callback_one_per_service" ON "callback_endpoints" USING btree ("service_id");
 CREATE UNIQUE INDEX "suppressions_active_scope" ON "suppressions" USING btree (scope_type,COALESCE(service_id, '*'::text),COALESCE(list_id, '*'::text),email_normalized) WHERE (active = true);
 CREATE INDEX "outbox_pending_idx" ON "outbox_events" USING btree ("status","available_at","created_at");
+CREATE INDEX "outbox_aggregate_latest_idx" ON "outbox_events" USING btree ("aggregate_type","aggregate_id","event_type","created_at" DESC NULLS FIRST,"id" DESC NULLS FIRST);
 CREATE INDEX "rate_limit_expiry" ON "rate_limit_counters" USING btree ("expires_at");
 CREATE INDEX "request_logs_created_idx" ON "request_logs" USING btree ("created_at" DESC NULLS FIRST);
 CREATE INDEX "request_logs_service" ON "request_logs" USING btree ("service_id","created_at" DESC NULLS FIRST);
@@ -842,7 +894,56 @@ END $$;
 CREATE TRIGGER delivery_snapshot_revision BEFORE UPDATE ON deliveries FOR EACH ROW EXECUTE FUNCTION revise_delivery_snapshot();
 
 
+CREATE FUNCTION capture_attempt_usage() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='INSERT' THEN
+   NEW.usage_recipient_count := (SELECT count(*)::integer FROM submission_deliveries WHERE submission_id=NEW.submission_id);
+ ELSIF NEW.usage_recipient_count IS DISTINCT FROM OLD.usage_recipient_count OR NEW.submission_id IS DISTINCT FROM OLD.submission_id THEN
+   RAISE EXCEPTION 'Attempt usage recipient count and submission identity are immutable';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER capture_attempt_usage BEFORE INSERT OR UPDATE ON submission_attempts FOR EACH ROW EXECUTE FUNCTION capture_attempt_usage();
+
+CREATE FUNCTION project_provider_usage() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE old_account text; old_at timestamp; old_count bigint := 0;
+ new_account text; new_at timestamp; new_count bigint := 0; delta record;
+BEGIN
+ IF TG_OP<>'INSERT' AND OLD.status IN ('submitting','accepted','reconciled','unknown','reconciling') THEN
+   old_account:=OLD.provider_account_id; old_at:=OLD.started_at AT TIME ZONE 'UTC'; old_count:=OLD.usage_recipient_count;
+ END IF;
+ IF TG_OP<>'DELETE' AND NEW.status IN ('submitting','accepted','reconciled','unknown','reconciling') THEN
+   new_account:=NEW.provider_account_id; new_at:=NEW.started_at AT TIME ZONE 'UTC'; new_count:=NEW.usage_recipient_count;
+ END IF;
+ FOR delta IN
+   SELECT account,kind,starts,sum(amount)::bigint AS amount FROM (VALUES
+     (old_account,'day',old_at::date,-old_count),
+     (old_account,'month',date_trunc('month',old_at)::date,-old_count),
+     (new_account,'day',new_at::date,new_count),
+     (new_account,'month',date_trunc('month',new_at)::date,new_count)
+   ) changes(account,kind,starts,amount)
+   WHERE account IS NOT NULL GROUP BY account,kind,starts HAVING sum(amount)<>0 ORDER BY account,kind,starts
+ LOOP
+   IF delta.amount<0 THEN
+     UPDATE provider_usage_counters SET recipient_count=recipient_count+delta.amount
+       WHERE provider_account_id=delta.account AND period_kind=delta.kind AND period_start=delta.starts;
+     IF NOT FOUND THEN RAISE EXCEPTION 'Missing provider usage reservation'; END IF;
+   ELSE
+     INSERT INTO provider_usage_counters(provider_account_id,period_kind,period_start,recipient_count)
+       VALUES(delta.account,delta.kind,delta.starts,delta.amount)
+       ON CONFLICT(provider_account_id,period_kind,period_start) DO UPDATE
+       SET recipient_count=provider_usage_counters.recipient_count+EXCLUDED.recipient_count;
+   END IF;
+ END LOOP;
+ IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+END $$;
+CREATE TRIGGER project_provider_usage AFTER INSERT OR UPDATE OR DELETE ON submission_attempts FOR EACH ROW EXECUTE FUNCTION project_provider_usage();
+
 -- Business data dictionary maintained in schema/documentation.ts; do not add separate comment migrations.
+COMMENT ON TABLE "admin_sessions" IS 'Revocable administrator sessions; JWT possession alone does not authorize access';
+COMMENT ON COLUMN "admin_sessions"."id" IS 'Random session identifier bound to the signed token';
+COMMENT ON COLUMN "admin_sessions"."subject" IS 'Authenticated administrator identity';
+COMMENT ON COLUMN "admin_sessions"."expires_at" IS 'Wall-clock session expiry; expired sessions cannot authorize requests';
 COMMENT ON TABLE "attachment_safety" IS 'Shared inbound/outbound attachment scan state and leases; content digests and policy versions determine whether scan results can be reused';
 COMMENT ON COLUMN "attachment_safety"."resource_id" IS 'Globally unique scanned attachment identifier referencing an outbound file or inbound attachment';
 COMMENT ON COLUMN "attachment_safety"."kind" IS 'Attachment source: outbound (uploaded file) or inbound (received attachment)';
@@ -890,6 +991,7 @@ COMMENT ON COLUMN "callback_deliveries"."delivered_at" IS 'Successful callback d
 COMMENT ON COLUMN "callback_deliveries"."terminated_at" IS 'Termination time stopping further deliveries (timestamptz)';
 COMMENT ON COLUMN "callback_deliveries"."created_at" IS 'Record creation time (timestamptz); defaults to the database transaction start time, now()';
 COMMENT ON COLUMN "callback_deliveries"."updated_at" IS 'Last update time (timestamptz); explicitly maintained by business writes, defaults to now()';
+COMMENT ON COLUMN "callback_deliveries"."claim_generation" IS 'Monotonic work claim generation; never reset when retry budgets restart';
 COMMENT ON TABLE "callback_endpoints" IS 'Service callback destinations and envelope-encrypted signing secrets; at most one endpoint per service';
 COMMENT ON COLUMN "callback_endpoints"."id" IS 'Unique callback endpoint identifier';
 COMMENT ON COLUMN "callback_endpoints"."service_id" IS 'Owning service identifier, unique per endpoint';
@@ -1091,6 +1193,10 @@ COMMENT ON COLUMN "outbound_streams"."service_id" IS 'Owning Service and primary
 COMMENT ON COLUMN "outbound_streams"."generation" IS 'Stream identity rejecting cursors from replaced streams';
 COMMENT ON COLUMN "outbound_streams"."position" IS 'Latest per-Service bigint position allocated under a transaction row lock';
 COMMENT ON COLUMN "outbound_streams"."floor" IS 'Last removed prefix position; cursors below it require reconciliation';
+COMMENT ON TABLE "outbox_event_archive" IS 'Immutable copies of completed published outbox records removed from the active recovery set';
+COMMENT ON COLUMN "outbox_event_archive"."id" IS 'Original stable outbox event identifier';
+COMMENT ON COLUMN "outbox_event_archive"."original" IS 'Complete original outbox row as JSON including payload, publication times, retry count and claim fields';
+COMMENT ON COLUMN "outbox_event_archive"."archived_at" IS 'Database time of the atomic move into the archive';
 COMMENT ON TABLE "outbox_events" IS 'Transactional outbox writing business state and asynchronous work in one database transaction before reliable queue publication';
 COMMENT ON COLUMN "outbox_events"."id" IS 'Unique transactional outbox event identifier';
 COMMENT ON COLUMN "outbox_events"."aggregate_type" IS 'Business aggregate type owning the event';
@@ -1102,12 +1208,22 @@ COMMENT ON COLUMN "outbox_events"."attempt_count" IS 'Cumulative queue publicati
 COMMENT ON COLUMN "outbox_events"."available_at" IS 'Earliest publication time (timestamptz), used for delayed work and retry backoff';
 COMMENT ON COLUMN "outbox_events"."published_at" IS 'Successful queue publication time (timestamptz)';
 COMMENT ON COLUMN "outbox_events"."created_at" IS 'Record creation time (timestamptz); defaults to the database transaction start time, now()';
+COMMENT ON COLUMN "outbox_events"."lease_token" IS 'Unique claim token fencing publication acknowledgements across dispatcher replicas';
+COMMENT ON COLUMN "outbox_events"."lease_expires_at" IS 'Wall-clock expiry of the current publication claim; null when unclaimed';
+COMMENT ON TABLE "outbox_recovery_cursors" IS 'Durable recovery scan positions shared across Worker replicas and restarts';
+COMMENT ON COLUMN "outbox_recovery_cursors"."name" IS 'Recovery scan name';
+COMMENT ON COLUMN "outbox_recovery_cursors"."aggregate_type" IS 'Last examined aggregate type; null at the start of a scan';
+COMMENT ON COLUMN "outbox_recovery_cursors"."aggregate_id" IS 'Last examined aggregate identifier; null at the start of a scan';
+COMMENT ON COLUMN "outbox_recovery_cursors"."updated_at" IS 'Last update time (timestamptz); explicitly maintained by business writes, defaults to now()';
 COMMENT ON TABLE "pending_object_deletions" IS 'Object upload compensation and deferred deletion tasks; cleared on business commit, with abandoned objects removed after their deadline';
 COMMENT ON COLUMN "pending_object_deletions"."object_key" IS 'Private object storage key pending compensating cleanup; one task per key';
 COMMENT ON COLUMN "pending_object_deletions"."available_at" IS 'Earliest deletion time (timestamptz); defaults to ten minutes after transaction start to allow business commit';
 COMMENT ON COLUMN "pending_object_deletions"."created_at" IS 'Record creation time (timestamptz); defaults to the database transaction start time, now()';
 COMMENT ON COLUMN "pending_object_deletions"."last_error" IS 'Latest redacted object deletion failure description';
 COMMENT ON COLUMN "pending_object_deletions"."attempt_count" IS 'Non-negative deletion attempt count';
+COMMENT ON COLUMN "pending_object_deletions"."deletion_started_at" IS 'First irreversible deletion claim time; non-null prevents new upload completion';
+COMMENT ON COLUMN "pending_object_deletions"."lease_token" IS 'Unique physical deletion claim token fencing late completions';
+COMMENT ON COLUMN "pending_object_deletions"."lease_expires_at" IS 'Wall-clock expiry of the physical deletion claim';
 COMMENT ON TABLE "provider_accounts" IS 'Email provider accounts and non-secret configuration; authentication secrets are encrypted in a separate credentials table';
 COMMENT ON COLUMN "provider_accounts"."id" IS 'Unique provider account identifier';
 COMMENT ON COLUMN "provider_accounts"."type" IS 'Provider type: resend, ses, sendgrid, mailgun, postmark or mock';
@@ -1148,6 +1264,11 @@ COMMENT ON COLUMN "provider_identities"."sync_lease_token" IS 'Fence for the cur
 COMMENT ON COLUMN "provider_identities"."sync_failures" IS 'Consecutive background synchronization failures for retry backoff';
 COMMENT ON COLUMN "provider_identities"."sync_attempt_at" IS 'Last synchronization attempt timestamp';
 COMMENT ON COLUMN "provider_identities"."sync_error" IS 'Content-free synchronization failure summary; null after success';
+COMMENT ON TABLE "provider_usage_counters" IS 'Transactional recipient reservations per provider and UTC day/month for active or accepted attempts';
+COMMENT ON COLUMN "provider_usage_counters"."provider_account_id" IS 'Provider account whose sending quota is reserved';
+COMMENT ON COLUMN "provider_usage_counters"."period_kind" IS 'UTC quota period, day or month';
+COMMENT ON COLUMN "provider_usage_counters"."period_start" IS 'First UTC calendar date of the quota period';
+COMMENT ON COLUMN "provider_usage_counters"."recipient_count" IS 'Reserved recipients from submitting, accepted, reconciled, unknown and reconciling attempts';
 COMMENT ON TABLE "provider_webhook_endpoints" IS 'Provider inbound webhook endpoints and encrypted verification configuration; at most one endpoint per provider account';
 COMMENT ON COLUMN "provider_webhook_endpoints"."id" IS 'Unique provider webhook endpoint identifier';
 COMMENT ON COLUMN "provider_webhook_endpoints"."provider_account_id" IS 'Provider account that owns this endpoint';
@@ -1191,6 +1312,7 @@ COMMENT ON COLUMN "raw_provider_events"."verification" IS 'Envelope-encrypted ve
 COMMENT ON COLUMN "raw_provider_events"."security_version" IS 'Webhook security configuration version captured when receiving the event';
 COMMENT ON COLUMN "raw_provider_events"."processing_attempt_count" IS 'Non-negative asynchronous processing attempt count';
 COMMENT ON COLUMN "raw_provider_events"."next_attempt_at" IS 'Earliest next asynchronous processing time (timestamptz)';
+COMMENT ON COLUMN "raw_provider_events"."claim_generation" IS 'Monotonic work claim generation; never reset when retry budgets restart';
 COMMENT ON TABLE "request_logs" IS 'Service API request traces linking request identifiers to responses, duration and business resources';
 COMMENT ON COLUMN "request_logs"."id" IS 'Database-generated bigint request log sequence number';
 COMMENT ON COLUMN "request_logs"."request_id" IS 'Globally unique API request trace identifier';
@@ -1203,6 +1325,10 @@ COMMENT ON COLUMN "request_logs"."duration_ms" IS 'Request processing duration i
 COMMENT ON COLUMN "request_logs"."actor" IS 'Request actor identifier; null when unknown';
 COMMENT ON COLUMN "request_logs"."details" IS 'Request diagnostic JSON containing only permitted redacted information; Authorization, credentials and sensitive bodies are forbidden';
 COMMENT ON COLUMN "request_logs"."created_at" IS 'Record creation time (timestamptz); defaults to the database transaction start time, now()';
+COMMENT ON TABLE "retired_object_keys" IS 'Permanently retired object keys preventing late deletion requests from reaching newly uploaded bytes';
+COMMENT ON COLUMN "retired_object_keys"."object_key" IS 'Private object key that can never be reused';
+COMMENT ON COLUMN "retired_object_keys"."retired_at" IS 'Retirement time committed before the first physical deletion request';
+COMMENT ON COLUMN "retired_object_keys"."next_check_at" IS 'Next bounded physical deletion audit; repeats daily to remove uploads completing after an abandoned claim';
 COMMENT ON TABLE "sending_domains" IS 'Managed email domains shared by service bindings; inbound mail routes by recipient domain';
 COMMENT ON COLUMN "sending_domains"."id" IS 'Unique email domain identifier';
 COMMENT ON COLUMN "sending_domains"."domain" IS 'Globally unique normalized email domain';
@@ -1258,6 +1384,7 @@ COMMENT ON COLUMN "submission_attempts"."retry_authorized_at" IS 'Manual or busi
 COMMENT ON COLUMN "submission_attempts"."retry_authorized_by" IS 'Actor that authorized the retry';
 COMMENT ON COLUMN "submission_attempts"."reconciliation_count" IS 'Non-negative number of completed reconciliation attempts';
 COMMENT ON COLUMN "submission_attempts"."reconcile_after" IS 'Earliest next reconciliation time (timestamptz); null when unscheduled';
+COMMENT ON COLUMN "submission_attempts"."usage_recipient_count" IS 'Immutable envelope recipient count captured when the provider attempt starts; survives recipient-link cascades';
 COMMENT ON TABLE "submission_deliveries" IS 'Association between sending submissions and recipient deliveries; one submission may contain multiple recipients';
 COMMENT ON COLUMN "submission_deliveries"."submission_id" IS 'Sending submission identifier; part of the composite primary key with delivery_id';
 COMMENT ON COLUMN "submission_deliveries"."delivery_id" IS 'Recipient delivery identifier; part of the composite primary key with submission_id';
@@ -1279,6 +1406,7 @@ COMMENT ON COLUMN "submissions"."current_attempt_id" IS 'Current provider submis
 COMMENT ON COLUMN "submissions"."defer_count" IS 'Non-negative cumulative number of submission deferrals';
 COMMENT ON COLUMN "submissions"."created_at" IS 'Record creation time (timestamptz); defaults to the database transaction start time, now()';
 COMMENT ON COLUMN "submissions"."updated_at" IS 'Last update time (timestamptz); explicitly maintained by business writes, defaults to now()';
+COMMENT ON COLUMN "submissions"."next_attempt_at" IS 'Earliest wall-clock time at which queued or deferred submission may start another attempt';
 COMMENT ON TABLE "suppressions" IS 'Email sending suppression rules at global, service and service-specific list scopes';
 COMMENT ON COLUMN "suppressions"."id" IS 'Unique suppression rule identifier';
 COMMENT ON COLUMN "suppressions"."scope_type" IS 'Scope type: global, service or list; determines required and forbidden service/list identifiers';
@@ -1295,3 +1423,4 @@ COMMENT ON COLUMN "suppressions"."updated_at" IS 'Last update time (timestamptz)
 COMMENT ON TABLE "worker_heartbeats" IS 'Asynchronous worker liveness heartbeats used by health checks to detect recent activity';
 COMMENT ON COLUMN "worker_heartbeats"."worker_id" IS 'Unique worker instance identifier';
 COMMENT ON COLUMN "worker_heartbeats"."last_seen_at" IS 'Latest heartbeat time (timestamptz); indicates liveness, not process start time';
+COMMENT ON COLUMN "worker_heartbeats"."groups" IS 'Worker execution groups serviced by this live process';

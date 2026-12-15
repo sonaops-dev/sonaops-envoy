@@ -29,7 +29,7 @@ afterAll(async () => {
 async function createCallback(attempts = 0) {
   const id = createId("cbx");
   ids.push(id);
-  await query("INSERT INTO callback_deliveries(id,endpoint_id,event_type,payload,attempt_count) VALUES ($1,'cb_atlas_local','email.failed',$2,$3)", [id, { id: `event:${id}`, type: "email.failed" }, attempts]);
+  await query("INSERT INTO callback_deliveries(id,endpoint_id,event_type,payload,attempt_count) VALUES ($1,'cb_atlas_local','email.failed',$2,$3)", [id, { id: `event:${id}`, apiVersion: "v1", type: "email.failed", scope: "recipient", occurredAt: new Date().toISOString(), data: { messageId: "message", deliveryId: "delivery" } }, attempts]);
   return id;
 }
 
@@ -98,7 +98,7 @@ it("replaces one callback secret only after pausing and draining in-flight reque
   const envelope=sealSecret({secret:oldSecret},endpoint,1);
   await query("INSERT INTO callback_endpoints(id,service_id,name,url,secret_ciphertext,encrypted_dek,key_version,subscribed_events) VALUES($1,$5,'single secret','https://callback.test/events',$2,$3,$4,ARRAY['email.failed'])",[endpoint,envelope.secretCiphertext,envelope.encryptedDek,envelope.keyVersion,service]);
   try {
-    for(const id of [first,second]) await query("INSERT INTO callback_deliveries(id,endpoint_id,event_type,payload) VALUES($1,$2,'email.failed',$3)",[id,endpoint,{id,type:"email.failed",apiVersion:"2026-09-01"}]);
+    for(const id of [first,second]) await query("INSERT INTO callback_deliveries(id,endpoint_id,event_type,payload) VALUES($1,$2,'email.failed',$3)",[id,endpoint,{id,type:"email.failed",apiVersion:"v1",scope:"recipient",occurredAt:new Date().toISOString(),data:{messageId:"message",deliveryId:"delivery"}}]);
     await expect(replaceCallbackSecret(endpoint,"test")).rejects.toThrow("Disable callback delivery");
     network.resolve.mockResolvedValue({});let finish!:(value:unknown)=>void;
     network.post.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
@@ -123,9 +123,24 @@ it("replaces one callback secret only after pausing and draining in-flight reque
       const expected=createHmac("sha256",secret).update(`${headers["x-envoy-timestamp"]}.${body}`).digest("hex");
       expect(headers["x-envoy-signature"]).toBe(`v1=${expected}`);
       expect(Object.keys(headers).sort()).toEqual(["content-type","x-envoy-id","x-envoy-signature","x-envoy-timestamp"]);
-      expect(JSON.parse(body).apiVersion).toBe("2026-09-01");
+      expect(JSON.parse(body).apiVersion).toBe("v1");
     }
     const audit=JSON.stringify((await query("SELECT details FROM audit_logs WHERE resource_id=$1 AND action='callback_endpoint.replace_secret'",[endpoint])).rows);
     expect(audit).not.toContain(newSecret);
   }finally{await query("DELETE FROM outbox_events WHERE aggregate_type='callback' AND aggregate_id=ANY($1::text[])",[[first,second]]);await query("DELETE FROM callback_deliveries WHERE endpoint_id=$1",[endpoint]);await query("DELETE FROM callback_endpoints WHERE id=$1",[endpoint]);await query("DELETE FROM services WHERE id=$1",[service]);}
+});
+
+it("fences exhausted old queue jobs and current in-flight callback requests", async()=>{
+  const { deadLetterCallback } = await import("@/modules/callbacks/public");
+  const id=await createCallback(), first=createId("out"), current=createId("out");
+  for(const [job,offset] of [[first,2],[current,1]] as const)
+    await query("INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,payload,status,created_at) VALUES($1,'callback',$2,'callback.requested',$3,'published',clock_timestamp()-$4*interval '1 minute')",[job,id,{callbackDeliveryId:id},offset]);
+  await deadLetterCallback(id,"old job failed",first);
+  expect((await query("SELECT status FROM callback_deliveries WHERE id=$1",[id])).rows[0].status).toBe("pending");
+  await query("UPDATE callback_deliveries SET status='delivering',updated_at=clock_timestamp() WHERE id=$1",[id]);
+  await deadLetterCallback(id,"current job failed",current);
+  expect((await query("SELECT status FROM callback_deliveries WHERE id=$1",[id])).rows[0].status).toBe("delivering");
+  await query("UPDATE callback_deliveries SET updated_at=clock_timestamp()-interval '3 minutes' WHERE id=$1",[id]);
+  await deadLetterCallback(id,"current job failed",current);
+  expect((await query("SELECT status FROM callback_deliveries WHERE id=$1",[id])).rows[0].status).toBe("dead_letter");
 });

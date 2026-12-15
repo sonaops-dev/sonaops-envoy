@@ -91,6 +91,51 @@ BEGIN
 END $$;
 CREATE TRIGGER delivery_snapshot_revision BEFORE UPDATE ON deliveries FOR EACH ROW EXECUTE FUNCTION revise_delivery_snapshot();
 
+
+CREATE FUNCTION capture_attempt_usage() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='INSERT' THEN
+   NEW.usage_recipient_count := (SELECT count(*)::integer FROM submission_deliveries WHERE submission_id=NEW.submission_id);
+ ELSIF NEW.usage_recipient_count IS DISTINCT FROM OLD.usage_recipient_count OR NEW.submission_id IS DISTINCT FROM OLD.submission_id THEN
+   RAISE EXCEPTION 'Attempt usage recipient count and submission identity are immutable';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER capture_attempt_usage BEFORE INSERT OR UPDATE ON submission_attempts FOR EACH ROW EXECUTE FUNCTION capture_attempt_usage();
+
+CREATE FUNCTION project_provider_usage() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE old_account text; old_at timestamp; old_count bigint := 0;
+ new_account text; new_at timestamp; new_count bigint := 0; delta record;
+BEGIN
+ IF TG_OP<>'INSERT' AND OLD.status IN ('submitting','accepted','reconciled','unknown','reconciling') THEN
+   old_account:=OLD.provider_account_id; old_at:=OLD.started_at AT TIME ZONE 'UTC'; old_count:=OLD.usage_recipient_count;
+ END IF;
+ IF TG_OP<>'DELETE' AND NEW.status IN ('submitting','accepted','reconciled','unknown','reconciling') THEN
+   new_account:=NEW.provider_account_id; new_at:=NEW.started_at AT TIME ZONE 'UTC'; new_count:=NEW.usage_recipient_count;
+ END IF;
+ FOR delta IN
+   SELECT account,kind,starts,sum(amount)::bigint AS amount FROM (VALUES
+     (old_account,'day',old_at::date,-old_count),
+     (old_account,'month',date_trunc('month',old_at)::date,-old_count),
+     (new_account,'day',new_at::date,new_count),
+     (new_account,'month',date_trunc('month',new_at)::date,new_count)
+   ) changes(account,kind,starts,amount)
+   WHERE account IS NOT NULL GROUP BY account,kind,starts HAVING sum(amount)<>0 ORDER BY account,kind,starts
+ LOOP
+   IF delta.amount<0 THEN
+     UPDATE provider_usage_counters SET recipient_count=recipient_count+delta.amount
+       WHERE provider_account_id=delta.account AND period_kind=delta.kind AND period_start=delta.starts;
+     IF NOT FOUND THEN RAISE EXCEPTION 'Missing provider usage reservation'; END IF;
+   ELSE
+     INSERT INTO provider_usage_counters(provider_account_id,period_kind,period_start,recipient_count)
+       VALUES(delta.account,delta.kind,delta.starts,delta.amount)
+       ON CONFLICT(provider_account_id,period_kind,period_start) DO UPDATE
+       SET recipient_count=provider_usage_counters.recipient_count+EXCLUDED.recipient_count;
+   END IF;
+ END LOOP;
+ IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+END $$;
+CREATE TRIGGER project_provider_usage AFTER INSERT OR UPDATE OR DELETE ON submission_attempts FOR EACH ROW EXECUTE FUNCTION project_provider_usage();
 `;
 
 export const mailDiagnosticValidation = String.raw`CREATE FUNCTION valid_mail_diagnostic(p jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE AS $$

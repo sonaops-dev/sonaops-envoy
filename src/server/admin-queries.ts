@@ -1,3 +1,4 @@
+import { adminBrowse, adminPage, type AdminSearchParams } from "@/lib/admin-browse";
 import { providerDescriptors } from '@/integrations/providers/public';
 import type { AdminData, AdminSection, MessageFilters } from '@/modules/admin/contracts';
 import { dashboardData as readDashboardData, reportingReads } from '@/modules/admin/public';
@@ -51,8 +52,14 @@ export async function messageComposerData() {
   return { services: (await identityAdminReads.services()).rows.filter(s => s.status === 'active') };
 }
 
-export async function adminData(section: AdminSection): Promise<AdminData> {
+export async function adminData(section: AdminSection, params: AdminSearchParams = {}): Promise<AdminData> {
   await requireAdmin();
+  const pages: Record<string, import("@/lib/admin-browse").AdminPage> = {};
+  async function page<Row extends { id: string | number; cursor_at: string }>(key: string, read: (options: ReturnType<typeof adminBrowse>) => Promise<{ rows: Row[] }>) {
+    const result = adminPage((await read(adminBrowse(params, key))).rows);
+    pages[key] = result.page;
+    return result.data;
+  }
   switch (section) {
     case "attachments": {
       const [tasks, observations] = await Promise.all([attachmentAdminReads.tasks(), attachmentAdminReads.observations()]);
@@ -71,23 +78,23 @@ export async function adminData(section: AdminSection): Promise<AdminData> {
       return { services, domains, credentials };
     }
     case "webhooks": {
-      const [services, callbacks, callbackDeliveries] = await Promise.all([readRows(identityAdminReads.services), readRows(callbackAdminReads.callbacks), readRows(callbackAdminReads.callbackDeliveries)]);
-      return { services, callbacks, callbackDeliveries };
+      const [services, callbacks, callbackDeliveries] = await Promise.all([readRows(identityAdminReads.services), readRows(callbackAdminReads.callbacks), page("callbackDeliveries", callbackAdminReads.callbackDeliveries)]);
+      return { services, callbacks, callbackDeliveries, pages };
     }
     case "events": {
-      const [rawEvents, canonicalEvents] = await Promise.all([readRows(inboundAdminReads.rawEvents), readRows(outboundAdminReads.canonicalEvents)]);
-      return { rawEvents, canonicalEvents };
+      const [rawEvents, canonicalEvents] = await Promise.all([page("rawEvents", inboundAdminReads.rawEvents), page("canonicalEvents", outboundAdminReads.canonicalEvents)]);
+      return { rawEvents, canonicalEvents, pages };
     }
     case "suppressions": {
-      const [services, suppressions] = await Promise.all([readRows(identityAdminReads.services), readRows(suppressionAdminReads.suppressions)]);
-      return { services, suppressions };
+      const [services, suppressions] = await Promise.all([readRows(identityAdminReads.services), page("suppressions", suppressionAdminReads.suppressions)]);
+      return { services, suppressions, pages };
     }
     case "inbound": {
-      return { inbound: await readRows(inboundAdminReads.inbound) };
+      return { inbound: await page("inbound", inboundAdminReads.inbound), pages };
     }
     case "logs": {
-      const [audit, failedWork] = await Promise.all([readRows(reportingReads.audit), readRows(reportingReads.failedWork)]);
-      return { audit, failedWork };
+      const [audit, failedWork] = await Promise.all([page("audit", reportingReads.audit), page("failedWork", reportingReads.failedWork)]);
+      return { audit, failedWork, pages };
     }
   }
 }

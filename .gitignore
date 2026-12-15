@@ -22,8 +22,7 @@
 /dist/
 /var/
 
-# Server-owned Compose configuration at the repository root
-/docker-compose.yml
+# Production Compose configuration is tracked in the repository.
 
 # misc
 .DS_Store

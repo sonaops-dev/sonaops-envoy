@@ -6,7 +6,7 @@ import { createId } from "@/platform/ids";
 import { persistInbound } from "@/modules/inbound/public";
 import { listInboundChanges, InboundCursorError } from "@/modules/inbound/public";
 import { getInboundMessage, listInboundMessages, getInboundAttachment } from "@/modules/inbound/public";
-import { purgeContent } from "@/modules/identity/public";
+import { purgeContent } from "@/modules/content-lifecycle/public";
 import { discoverMail } from "@/modules/identity/public";
 import { rotateServiceCredential, revokeServiceCredential } from "@/modules/identity/public";
 import { replayDeadLetters } from "@/modules/callbacks/public";
@@ -30,7 +30,7 @@ const tag=createId("recovery"), a=`svc_a_${tag}`,b=`svc_b_${tag}`,c=`svc_c_${tag
 const callback=`cb_${tag}`,credential=`cred_${tag}`,oldKey=`envoy_test_${tag}`;
 const identity={serviceId:a,serviceName:"A",rateLimitPerMinute:600};
 const rawIds:string[]=[];
-const make=(extra:Partial<CanonicalInboundMessage>={}):CanonicalInboundMessage=>({externalMessageId:createId("external"),from:"author@example.net",to:[`help@${domain}`],cc:[],bcc:[],envelopeRecipients:[`help@${domain}`],subject:"Private subject",text:"private body",receivedAt:new Date("1900-01-01"),attachments:[],...extra});
+const make=(extra:Partial<CanonicalInboundMessage>={}):CanonicalInboundMessage=>({externalMessageId:createId("external"),from:"author@example.net",to:[`help@${domain}`],cc:[],bcc:[],envelopeRecipients:[`help@${domain}`],subject:"Private subject",text:"private body",authorDate:new Date("1900-01-01"),attachments:[],...extra});
 const persist=(message:CanonicalInboundMessage,rawEventId:string|null=null)=>persistInbound({providerAccountId:"pa_mock",webhookEndpointId:"pwe_mock",rawEventId:rawEventId!,message});
 const request=(key=oldKey,path="/api/v1/inbound-changes",method="GET")=>new Request(`https://envoy.test${path}`,{method,headers:{authorization:`Bearer ${key}`}});
 async function scanning(service=a) {

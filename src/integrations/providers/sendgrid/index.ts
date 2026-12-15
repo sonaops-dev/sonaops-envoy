@@ -1,3 +1,4 @@
+import { providerHealthRequest } from "../health-request";
 import { simpleParser } from "mailparser";
 import { createHash, createPublicKey, verify as verifySignature } from "node:crypto";
 import type { CanonicalEventType, ProviderModule } from "../contracts";
@@ -217,13 +218,7 @@ export const sendgridModule: ProviderModule = {
           content: new Uint8Array(file.content),
           contentId: file.cid
         })) : files,
-        receivedAt: new Date()
       };
-    }
-  },
-  reconciliation: {
-    async reconcile() {
-      return "unknown";
     }
   },
   health: {
@@ -232,7 +227,7 @@ export const sendgridModule: ProviderModule = {
         throw new Error("Invalid SendGrid configuration");
       // A deliberately invalid Mail Send request validates the permission Envoy
       // actually needs without delivering a probe email or requiring profile.read.
-      const response = await fetch(`${apiBase(context.config.region)}/v3/mail/send`, {
+      const response = await providerHealthRequest(`${apiBase(context.config.region)}/v3/mail/send`, {
         method: "POST",
         headers: { authorization: `Bearer ${context.secret.apiKey}`, "content-type": "application/json" },
         body: "{}"

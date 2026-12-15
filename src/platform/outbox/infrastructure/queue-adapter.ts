@@ -32,3 +32,9 @@ export const queueJobs: QueueJobs = {
     return job ? { state: () => job.getState(), remove: () => job.remove() } : null;
   },
 };
+
+/** Completed or already expired jobs cannot hold live execution work. Failures stay inspectable. */
+export async function publishedOutboxJobSettled(eventType: string, id: string) {
+  const job = await queueJobs.find(eventType, id);
+  return !job || await job.state() === "completed";
+}

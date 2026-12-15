@@ -16,6 +16,14 @@ const purged = "Irreversible content purge time (timestamptz); a non-null value 
 
 /** Every entry is deliberately authored; adding a table/column requires an explicit business description. */
 export const schemaDocumentation = {
+  adminSessions: {
+    table: "Revocable administrator sessions; JWT possession alone does not authorize access",
+    columns: {
+      id: "Random session identifier bound to the signed token",
+      subject: "Authenticated administrator identity",
+      expiresAt: "Wall-clock session expiry; expired sessions cannot authorize requests",
+    }
+  },
   services: {
     table: "Calling services; isolation boundary for API credentials, messages and send/receive permissions", columns: {
       id: "Unique service identifier",
@@ -51,6 +59,15 @@ export const schemaDocumentation = {
       outboundProviderIdentityId: "Provider sending identity for this service and domain; null disables sending",
       createdAt: created,
       updatedAt: updated,
+    }
+  },
+  providerUsageCounters: {
+    table: "Transactional recipient reservations per provider and UTC day/month for active or accepted attempts",
+    columns: {
+      providerAccountId: "Provider account whose sending quota is reserved",
+      periodKind: "UTC quota period, day or month",
+      periodStart: "First UTC calendar date of the quota period",
+      recipientCount: "Reserved recipients from submitting, accepted, reconciled, unknown and reconciling attempts",
     }
   },
   providerAccounts: {
@@ -199,6 +216,7 @@ export const schemaDocumentation = {
       messageId: "Owning outbound message identifier",
       status: "Submission status: queued, submitting, accepted, deferred, unknown (indeterminate outcome), failed or canceled",
       currentAttemptId: "Current provider submission attempt; set to null if that attempt is deleted",
+      nextAttemptAt: "Earliest wall-clock time at which queued or deferred submission may start another attempt",
       deferCount: "Non-negative cumulative number of submission deferrals",
       createdAt: created,
       updatedAt: updated,
@@ -207,6 +225,7 @@ export const schemaDocumentation = {
   submissionAttempts: {
     table: "Individual provider sending attempts and evidence, retaining routing decisions, idempotency, outcome certainty and reconciliation details",
     columns: {
+      usageRecipientCount: "Immutable envelope recipient count captured when the provider attempt starts; survives recipient-link cascades",
       id: "Unique provider submission attempt identifier",
       submissionId: "Owning sending submission identifier",
       attemptNumber: "Attempt sequence starting at one, unique within the submission",
@@ -282,6 +301,7 @@ export const schemaDocumentation = {
       securityVersion: "Webhook security configuration version captured when receiving the event",
       processingAttemptCount: "Non-negative asynchronous processing attempt count",
       nextAttemptAt: "Earliest next asynchronous processing time (timestamptz)",
+      claimGeneration: "Monotonic work claim generation; never reset when retry budgets restart",
     }
   },
   submissionDeliveries: {
@@ -406,6 +426,16 @@ export const schemaDocumentation = {
       createdAt: created,
       lastError: "Latest redacted object deletion failure description",
       attemptCount: "Non-negative deletion attempt count",
+      deletionStartedAt: "First irreversible deletion claim time; non-null prevents new upload completion",
+      leaseToken: "Unique physical deletion claim token fencing late completions",
+      leaseExpiresAt: "Wall-clock expiry of the physical deletion claim",
+    }
+  },
+  retiredObjectKeys: {
+    table: "Permanently retired object keys preventing late deletion requests from reaching newly uploaded bytes", columns: {
+      objectKey: "Private object key that can never be reused",
+      retiredAt: "Retirement time committed before the first physical deletion request",
+      nextCheckAt: "Next bounded physical deletion audit; repeats daily to remove uploads completing after an abandoned claim",
     }
   },
   attachmentSafety: {
@@ -473,6 +503,7 @@ export const schemaDocumentation = {
       terminatedAt: "Termination time stopping further deliveries (timestamptz)",
       createdAt: created,
       updatedAt: updated,
+      claimGeneration: "Monotonic work claim generation; never reset when retry budgets restart",
     }
   },
   suppressions: {
@@ -504,6 +535,23 @@ export const schemaDocumentation = {
       availableAt: "Earliest publication time (timestamptz), used for delayed work and retry backoff",
       publishedAt: "Successful queue publication time (timestamptz)",
       createdAt: created,
+      leaseToken: "Unique claim token fencing publication acknowledgements across dispatcher replicas",
+      leaseExpiresAt: "Wall-clock expiry of the current publication claim; null when unclaimed",
+    }
+  },
+  outboxEventArchive: {
+    table: "Immutable copies of completed published outbox records removed from the active recovery set", columns: {
+      id: "Original stable outbox event identifier",
+      original: "Complete original outbox row as JSON including payload, publication times, retry count and claim fields",
+      archivedAt: "Database time of the atomic move into the archive",
+    }
+  },
+  outboxRecoveryCursors: {
+    table: "Durable recovery scan positions shared across Worker replicas and restarts", columns: {
+      name: "Recovery scan name",
+      aggregateType: "Last examined aggregate type; null at the start of a scan",
+      aggregateId: "Last examined aggregate identifier; null at the start of a scan",
+      updatedAt: updated,
     }
   },
   auditLogs: {
@@ -554,6 +602,7 @@ export const schemaDocumentation = {
   workerHeartbeats: {
     table: "Asynchronous worker liveness heartbeats used by health checks to detect recent activity", columns: {
       workerId: "Unique worker instance identifier",
+      groups: "Worker execution groups serviced by this live process",
       lastSeenAt: "Latest heartbeat time (timestamptz); indicates liveness, not process start time",
     }
   },

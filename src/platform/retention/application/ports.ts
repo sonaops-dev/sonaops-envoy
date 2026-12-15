@@ -6,6 +6,8 @@ export type RetentionRows<Row> = {
 };
 
 export interface RetentionRepository {
+  archivePublishedOutbox(id: string, days: number): Promise<boolean>;
+  enqueueObjectDeletion(key: string): Promise<unknown>;
   lockMessage(id: string): Promise<RetentionRows<Record<string, unknown>>>;
 
   lockMessageSubmissions(id: string): Promise<RetentionRows<Record<string, unknown>>>;
@@ -35,12 +37,6 @@ export interface RetentionRepository {
     raw_mime_object_key: string | null;
   }>>;
 
-  listPurgeableInboundAttachments(id: string): Promise<RetentionRows<{
-    object_key: string;
-  }>>;
-
-  purgeInboundAttachments(id: string): Promise<RetentionRows<Record<string, unknown>>>;
-
   purgeInbound(id: string): Promise<RetentionRows<Record<string, unknown>>>;
 
   findPurgeableCallback(id: string): Promise<RetentionRows<Record<string, unknown>>>;
@@ -57,10 +53,12 @@ export interface RetentionRepository {
 
   lockStream(serviceId: string, kind: "inbound" | "outbound"): Promise<RetentionRows<Record<string, unknown>>>;
 
-  pruneStream(serviceId: string, limit: number, kind: "inbound" | "outbound"): Promise<RetentionRows<Record<string, unknown>>>;
+  planStreamPruning(serviceId: string, limit: number, kind: "inbound" | "outbound"): Promise<{ floor: string; through: string; count: number }>;
+
+  pruneStream(serviceId: string, through: string, kind: "inbound" | "outbound"): Promise<RetentionRows<Record<string, unknown>>>;
 
   selectCandidates(category: RetentionCategory, days: number, limit: number): Promise<RetentionRows<{
-    id: string;
+    id: string; event_type?: string;
   }>>;
 
   transaction<T>(work: (repository: RetentionRepository) => Promise<T>): Promise<T>;
@@ -71,9 +69,9 @@ export interface RetentionDependencies {
     run<T>(work: (repository: RetentionRepository) => Promise<T>): Promise<T>;
   };
 
-  deleteObject(key: string): Promise<void>;
+  publishedJobSettled(eventType: string, id: string): Promise<boolean>;
 
   cleanupObjects(apply: boolean, limit: number): Promise<RetentionResult["objectDeletions"]>;
 
-  log(category: RetentionCategory, id: string, error: unknown): void;
+  log(category: RetentionCategory | "inboundChanges" | "outboundChanges", id: string, error: unknown): void;
 }

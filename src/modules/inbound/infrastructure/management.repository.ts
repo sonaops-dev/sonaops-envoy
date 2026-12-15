@@ -9,7 +9,7 @@ export function inboundManagementRepository(client: PoolClient): InboundManageme
   const orm = database(client);
   return {
     async resetRaw(id) {
-      return !!(await client.query("UPDATE raw_provider_events SET processed_at=NULL,processing_error=NULL,processing_attempt_count=0,next_attempt_at=now() WHERE id=$1 AND content_purged_at IS NULL AND terminated_at IS NULL RETURNING id", [id])).rowCount;
+      return !!(await client.query("UPDATE raw_provider_events SET processed_at=NULL,processing_error=NULL,processing_attempt_count=0,claim_generation=claim_generation+1,next_attempt_at=now() WHERE id=$1 AND content_purged_at IS NULL AND terminated_at IS NULL RETURNING id", [id])).rowCount;
     },
     async recoverUnroutedReceipt(id) {
       const rejected = (await client.query<{

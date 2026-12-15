@@ -1,6 +1,6 @@
 # Service API contract
 
-Envoy exposes native-mail submission/control APIs at `/api/v1` and canonical diagnostic reads at `/api/v2`. `GET /api/v1` lists versioned resources;
+Envoy exposes one Service API at `/api/v1`, including submission, control, inbound mail and canonical diagnostics. `GET /api/v1` lists resources;
 `GET /api/v1/openapi.json` is the machine-readable schema. Provider selection and credentials stay internal.
 
 ## Authentication and authorization
@@ -144,9 +144,9 @@ acceptance is not inbox delivery. Delivery lifecycle is `queued`, `submitting`, 
 
 Canonical diagnostics use `source`, coarse `code`, nullable proven `reasonCode`, `stage`, explicit `detailAvailability`, whitelisted `evidence` and nullable `occurredAt`. They contain no provider free text. `retryDisposition` separately identifies the current owner (`ENVOY`, `PROVIDER`, `NONE`, `UNKNOWN`), action and known next time; it never grants a retry action. Permanent rejection alone does not prove a nonexistent mailbox.
 
-Diagnostic reads use `/api/v2/messages/{id}`, `/messages/{id}/events`, `/messages/{id}/attempts`, `/deliveries`, `/deliveries/{id}`, `/events` and `/requests/{requestId}`. These v1 reads are retired without aliases. Complete flat delivery snapshots include decimal-string `revision`, current submission/attempt identity, lifecycle/outcome, real nullable accepted/delivered times, diagnostic and retry disposition. The message envelope adds recipient identity to each delivery snapshot. Use revision/current identity to fence current observations and exclude per-read `observedAt` when comparing equal revisions. The v1 outbound-change feed and signed callbacks remain change signals.
+Diagnostic reads use `/api/v1/messages/{id}`, `/messages/{id}/events`, `/messages/{id}/attempts`, `/deliveries`, `/deliveries/{id}`, `/events` and `/requests/{requestId}`. Complete flat delivery snapshots include decimal-string `revision`, current submission/attempt identity, lifecycle/outcome, real nullable accepted/delivered times, diagnostic and retry disposition. The message envelope adds recipient identity to each delivery snapshot. Use revision/current identity to fence current observations and exclude per-read `observedAt` when comparing equal revisions. The v1 outbound-change feed and signed callbacks remain change signals.
 
-See [canonical diagnostic ownership, schemas, privacy and migration](MAIL_DIAGNOSTICS.md) for the complete contract and finite reason semantics. The OpenAPI catalog uses an operation-level v2 server for these reads.
+See [canonical diagnostic ownership, schemas, privacy and migration](MAIL_DIAGNOSTICS.md) for the complete contract and finite reason semantics. The OpenAPI catalog uses one `/api/v1` server for all operations.
 
 Errors before a provider call (for example revoked sender authorization) are recorded even though no provider attempt
 exists. Trace the chain `requestId → messageId → submissionId → attemptId`, with delivery IDs for recipient results.
@@ -165,13 +165,14 @@ are rechecked before send and manual retry. Provider-native idempotency is reuse
 audited, and retain the original attempt's unknown fact. Already successful recipients are not repeated. Automatic
 provider-readiness deferral and reconciliation are bounded; exhausted work remains inspectable with a specific reason.
 
-Callbacks carry canonical event facts and act as change signals; current diagnostic polling uses the versioned complete snapshot. For lifecycle events, callback `data.lifecycle`
-expresses the event fact; `data.currentLifecycle` is the current recipient projection. A late historical event can therefore
-report `delivered` while a separately authorized newer submission is still `submitting`. Events may be repeated or arrive out of order;
-deduplicate by stable event ID and query the current resource when necessary. Submission-scoped provider events remain
-submission-scoped rather than inventing recipient attribution. Verify HMAC-SHA256 over `timestamp + "." + original UTF-8 body`
-with one current secret, enforce at most 300 seconds of absolute clock skew, and durably deduplicate `x-envoy-id`.
-Configure the event callback URL and secret through administrator settings.
+All callback types use one strict envelope with `id`, `apiVersion:"v1"`, `type`, `occurredAt` and `data`.
+Outbound notifications also carry top-level `scope` (`recipient` or `submission`); `data` contains `messageId`,
+`deliveryId` or `submissionId` according to scope, and an optional `attemptId`. Notifications carry resource
+identifiers. Query the authorized message, delivery or attempt history for current facts and diagnostics.
+Use the delivery `revision` to merge current observations and change feeds to recover missed notifications.
+Events may repeat or arrive out of order. Deduplicate by stable event ID. Verify HMAC-SHA256 over
+`timestamp + "." + original UTF-8 body` with one current secret, enforce at most 300 seconds of absolute clock
+skew, and durably deduplicate `x-envoy-id`. Configure the callback URL and secret through administrator settings.
 
 ## Retention and time
 
@@ -268,11 +269,10 @@ ready state, retained bytes, and the current attachment safety policy. `require_
 `integrity_only` allows size/hash-verified bytes without malware screening and reports `safetyState=verified`. Switching
 back to `require_clean` invalidates those proofs and schedules retained files for scanning.
 
-`inbound.received` callbacks have a stable event ID and include `serviceId`,
-`envelopeRecipients`, `messageId`, `replyTo`, `inReplyTo`, and `references` under `data`. Fetch sanitized content and
-private attachment IDs through the service API. `GET /events` browses outbound history; recover outbound through `/outbound-changes` and inbound
-mail through `/inbound-changes`; `/inbound-messages` is a stored-time browse/snapshot API, not an incremental recovery feed. Use the RFC fields to construct a standard
-reply (`inReplyTo` and `references`); conversation matching and ticket state remain business rules. Outbound RFC IDs are available per attempt when confirmed; unconfirmed IDs remain null (see below).
+`inbound.received` callbacks use `apiVersion:"v1"` and have a stable event ID with only
+`{inboundMessageId,serviceId}` under `data`. Fetch current authorized content, envelope recipients,
+threading fields and attachment metadata from `/inbound-messages/{id}`. The callback never includes
+subject, recipients, body or attachment names.
 
 Missing/invalid routing recipients are quarantined as administrator-only rejected records with
 `ENVELOPE_RECIPIENT_UNAVAILABLE`. Valid mail without a matching receiving Service is retained for administrators as received, without Service copies or callbacks. Enabling Receive affects new mail automatically. Older `NO_RECEIVING_SERVICE` rejected records can be replayed by an administrator while their verified receipts are retained; replay does not expand previously successful Service copies.

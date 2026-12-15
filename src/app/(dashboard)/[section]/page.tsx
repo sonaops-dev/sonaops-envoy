@@ -1,3 +1,5 @@
+import { AdminBrowseControls } from "@/components/admin-browse-controls";
+import type { AdminSearchParams } from "@/lib/admin-browse";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
@@ -27,14 +29,16 @@ export async function generateMetadata({ params }: { params: Promise<{ section: 
   return { title: valid(key) ? sections[key][0] : "Envoy" }
 }
 
-export default async function SectionPage({ params }: { params: Promise<{ section: string }> }) {
+export default async function SectionPage({ params, searchParams }: { params: Promise<{ section: string }>; searchParams: Promise<AdminSearchParams> }) {
   await connection();
   const section = (await params).section;
   if (!valid(section)) notFound();
-  const data = await adminData(section as AdminSection);
+  const filters = await searchParams;
+  const data = await adminData(section as AdminSection, filters);
   return (
     <div className="page-stack">
       <PageHeader title={sections[section][0]} description={sections[section][1]} />
+      {data.pages && <AdminBrowseControls pages={data.pages} params={filters} />}
       <AdminConsole section={section} data={data} />
     </div>
   );

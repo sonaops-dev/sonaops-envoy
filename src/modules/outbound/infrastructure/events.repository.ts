@@ -331,33 +331,37 @@ export function createEventsRepository(client: Pick<PoolClient, "query">): Event
         signature_valid: boolean;
         replay_valid: boolean;
         processing_attempt_count: number;
+        claim_generation: string;
         raw_payload_purged_at: Date | null;
         normalized_events: Array<Omit<CanonicalEvent, "occurredAt"> & {
           occurredAt: string;
         }> | null;
-      }>(`UPDATE raw_provider_events r SET processing_attempt_count=processing_attempt_count+1,next_attempt_at=now()+interval '2 minutes'
+      }>(`UPDATE raw_provider_events r SET processing_attempt_count=processing_attempt_count+1,claim_generation=claim_generation+1,next_attempt_at=now()+interval '2 minutes'
     FROM provider_accounts a WHERE r.id=$1 AND a.id=r.provider_account_id AND r.processed_at IS NULL
       AND r.next_attempt_at<=now() AND r.processing_attempt_count<20 AND r.content_purged_at IS NULL AND r.terminated_at IS NULL
-    RETURNING r.id,r.provider_account_id,r.webhook_endpoint_id,a.type AS provider_type,r.processed_at,r.verification,r.signature_valid,r.replay_valid,r.processing_attempt_count,r.raw_payload_purged_at,r.normalized_events`, [input.rawEventId]);
+    RETURNING r.id,r.provider_account_id,r.webhook_endpoint_id,a.type AS provider_type,r.processed_at,r.verification,r.signature_valid,r.replay_valid,r.processing_attempt_count,r.claim_generation,r.raw_payload_purged_at,r.normalized_events`, [input.rawEventId]);
     },
     saveNormalizedFacts(input: {
       id: string;
+      generation: string;
       factsJson: string;
     }) {
-      return client.query<Record<string, unknown>>("UPDATE raw_provider_events SET normalized_events=$2,payload_expires_at=COALESCE(payload_expires_at,clock_timestamp()+interval '15 minutes') WHERE id=$1", [input.id, input.factsJson]);
+      return client.query<Record<string, unknown>>("UPDATE raw_provider_events SET normalized_events=$2,payload_expires_at=COALESCE(payload_expires_at,clock_timestamp()+interval '15 minutes') WHERE id=$1 AND claim_generation=$3 AND processed_at IS NULL AND terminated_at IS NULL AND content_purged_at IS NULL AND next_attempt_at>clock_timestamp()", [input.id, input.factsJson, input.generation]);
     },
     completeProviderEvent(input: {
       id: string;
+      generation: string;
     }) {
-      return client.query<Record<string, unknown>>("UPDATE raw_provider_events SET processed_at=now(),processing_error=NULL WHERE id=$1", [input.id]);
+      return client.query<Record<string, unknown>>("UPDATE raw_provider_events SET processed_at=now(),processing_error=NULL WHERE id=$1 AND claim_generation=$2 AND processed_at IS NULL AND terminated_at IS NULL AND content_purged_at IS NULL AND next_attempt_at>clock_timestamp()", [input.id, input.generation]);
     },
     lockProviderReceipt(input: {
       id: string;
+      generation: string;
     }) {
       return client.query<{
         raw_object_key: string | null;
         receipt_object_key: string | null;
-      }>("SELECT raw_object_key,verification->>'objectKey' AS receipt_object_key FROM raw_provider_events WHERE id=$1 FOR UPDATE", [input.id]);
+      }>("SELECT raw_object_key,verification->>'objectKey' AS receipt_object_key FROM raw_provider_events WHERE id=$1 AND claim_generation=$2 AND processed_at IS NULL AND terminated_at IS NULL AND content_purged_at IS NULL AND next_attempt_at>clock_timestamp() FOR UPDATE", [input.id, input.generation]);
     },
     enqueueObjectDeletion(input: {
       key: string;
@@ -366,20 +370,23 @@ export function createEventsRepository(client: Pick<PoolClient, "query">): Event
     },
     completeAndPurgeProviderReceipt(input: {
       id: string;
+      generation: string;
     }) {
-      return client.query<Record<string, unknown>>("UPDATE raw_provider_events SET processed_at=now(),processing_error=NULL,raw_body=NULL,raw_object_key=NULL,verification='{}',headers='{}',raw_payload_purged_at=clock_timestamp() WHERE id=$1", [input.id]);
+      return client.query<Record<string, unknown>>("UPDATE raw_provider_events SET processed_at=now(),processing_error=NULL,raw_body=NULL,raw_object_key=NULL,verification='{}',headers='{}',raw_payload_purged_at=clock_timestamp() WHERE id=$1 AND claim_generation=$2 AND processed_at IS NULL AND terminated_at IS NULL AND content_purged_at IS NULL AND next_attempt_at>clock_timestamp()", [input.id, input.generation]);
     },
     rejectInboundReceipt(input: {
       id: string;
+      generation: string;
       message: "Inbound event processing was rejected." | "Provider event processing failed; durable verified receipt/facts retained for retry.";
     }) {
-      return client.query<Record<string, unknown>>("UPDATE raw_provider_events SET processed_at=now(),processing_error=$2 WHERE id=$1", [input.id, input.message]);
+      return client.query<Record<string, unknown>>("UPDATE raw_provider_events SET processed_at=now(),processing_error=$2 WHERE id=$1 AND claim_generation=$3 AND processed_at IS NULL AND terminated_at IS NULL AND content_purged_at IS NULL AND next_attempt_at>clock_timestamp()", [input.id, input.message, input.generation]);
     },
     deferProviderEvent(input: {
       id: string;
+      generation: string;
       message: "Inbound event processing was rejected." | "Provider event processing failed; durable verified receipt/facts retained for retry.";
     }) {
-      return client.query<Record<string, unknown>>("UPDATE raw_provider_events SET processing_error=$2,next_attempt_at=now()+interval '30 seconds' WHERE id=$1", [input.id, input.message]);
+      return client.query<Record<string, unknown>>("UPDATE raw_provider_events SET processing_error=$2,next_attempt_at=now()+interval '30 seconds' WHERE id=$1 AND claim_generation=$3 AND processed_at IS NULL AND terminated_at IS NULL AND content_purged_at IS NULL AND next_attempt_at>clock_timestamp()", [input.id, input.message, input.generation]);
     },
     enqueueProviderEvent(input: {
       outboxId: string;

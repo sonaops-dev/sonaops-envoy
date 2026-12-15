@@ -20,6 +20,8 @@ type DashboardStats = {
   windowStart:string;
   windowEnd:string;
   accepted: number;
+  recipients: number;
+  completedRecipients: number;
   delivered: number;
   bounced: number;
   deliveryRate: number;
@@ -120,7 +122,7 @@ export function DeliveryChart({ data }: { data: DeliveryTrendPoint[] }) {
           />
           {data.map((item, index) => (
             <g key={item.label}>
-              <title>{`${item.sent} queued · ${item.delivered} delivered`}</title>
+              <title>{`${item.sent} recipients queued · ${item.delivered} currently delivered, grouped by queue date`}</title>
               <circle
                 cx={xAt(index)}
                 cy={yAt(item.delivered)}
@@ -155,20 +157,20 @@ export function DashboardOverview({ stats, health, trend, recent, setup }: Dashb
     {
       label: "Messages accepted",
       value: stats.accepted,
-      extra: "Accepted during the reporting window",
+      extra: `${stats.recipients.toLocaleString("en-US")} recipient deliveries in the accepted-message cohort`,
       groupSeparator: true,
     },
     {
-      label: "Completed delivery rate",
+      label: "Recipient delivery rate",
       value: stats.deliveryRate,
-      extra: `${stats.delivered.toLocaleString("en-US")} delivered · ${stats.pending.toLocaleString("en-US")} still processing`,
+      extra: `${stats.delivered.toLocaleString("en-US")} / ${stats.completedRecipients.toLocaleString("en-US")} completed recipients · ${stats.pending.toLocaleString("en-US")} pending`,
       precision: 1,
       suffix: "%",
     },
     {
-      label: "Bounce rate",
+      label: "Recipient bounce rate",
       value: stats.bounceRate,
-      extra: `${stats.bounced.toLocaleString("en-US")} / delivered + bounced + failed`,
+      extra: `${stats.bounced.toLocaleString("en-US")} / ${stats.completedRecipients.toLocaleString("en-US")} completed recipients`,
       precision: 2,
       suffix: "%",
     },
@@ -239,7 +241,7 @@ export function DashboardOverview({ stats, health, trend, recent, setup }: Dashb
         </Tooltip>
       </div>
       <div className={styles.overview}>
-        <Card className={styles.trendCard} title="Delivery trend" extra={<Space wrap size="medium"><Badge color="arcoblue" text="Queued"/><Badge color="green" text="Delivered"/></Space>}>
+        <Card className={styles.trendCard} title="Recipient delivery cohorts by queue date" extra={<Space wrap size="medium"><Badge color="arcoblue" text="Recipients queued"/><Badge color="green" text="Currently delivered"/></Space>}>
           <Typography.Paragraph className={styles.trendDescription} type="secondary">Daily queued cohorts · delivered counts update as events arrive</Typography.Paragraph>
           <DeliveryChart data={trend} />
         </Card>

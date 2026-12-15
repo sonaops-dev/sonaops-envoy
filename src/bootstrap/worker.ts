@@ -1,3 +1,4 @@
+import { configuredWorkerGroups, type WorkerGroup } from "@/platform/worker-groups";
 import {
   cancelUnauthorizedReaderDemand,
   deferReaderPreparationDemand,
@@ -34,12 +35,14 @@ const MAIL_READER_PREPARATION_INTERVAL_MS = 1_000;
 export async function runWorker() {
   await applicationSchemaHealth();
   await queueSchemaHealth();
+  const groups = configuredWorkerGroups();
+  const enabled = (group: WorkerGroup) => groups.includes(group);
   const workers = [
-    createQueueWorker(ATTACHMENT_QUEUE, job => processAttachmentScan(job.data.resourceId), scanPolicy().concurrency),
-    createQueueWorker(DELIVERY_QUEUE, processDelivery, Number(process.env.DELIVERY_CONCURRENCY ?? 10)),
-    createQueueWorker(EVENT_QUEUE, processEvent, Number(process.env.EVENT_CONCURRENCY ?? 10)),
-    createQueueWorker(CALLBACK_QUEUE, processCallback, Number(process.env.CALLBACK_CONCURRENCY ?? 5)),
-    createQueueWorker(RECONCILIATION_QUEUE, processReconciliation, Number(process.env.RECONCILIATION_CONCURRENCY ?? 3)),
+    ...(enabled("attachments") ? [createQueueWorker(ATTACHMENT_QUEUE, job => processAttachmentScan(job.data.resourceId), scanPolicy().concurrency)] : []),
+    ...(enabled("delivery") ? [createQueueWorker(DELIVERY_QUEUE, processDelivery, Number(process.env.DELIVERY_CONCURRENCY ?? 10))] : []),
+    ...(enabled("events") ? [createQueueWorker(EVENT_QUEUE, processEvent, Number(process.env.EVENT_CONCURRENCY ?? 10))] : []),
+    ...(enabled("callbacks") ? [createQueueWorker(CALLBACK_QUEUE, processCallback, Number(process.env.CALLBACK_CONCURRENCY ?? 5))] : []),
+    ...(enabled("reconciliation") ? [createQueueWorker(RECONCILIATION_QUEUE, processReconciliation, Number(process.env.RECONCILIATION_CONCURRENCY ?? 3))] : []),
   ];
   const workerId = `${process.env.HOSTNAME || "worker"}-${process.pid}-${randomUUID()}`;
   let stopping = false;
@@ -64,23 +67,28 @@ export async function runWorker() {
     worker.on("failed", (job, error) => {
       if (!job || job.attemptsMade < Number(job.opts.attempts ?? 1)) return;
       const task = (async () => {
-        if (worker.name === CALLBACK_QUEUE) await deadLetterCallback((job.data as {
+        if (worker.name === CALLBACK_QUEUE && job.id) await deadLetterCallback((job.data as {
           callbackDeliveryId: string
-        }).callbackDeliveryId, error.message);
+        }).callbackDeliveryId, error.message, job.id);
         if (job.id) await markOutboxJobFailed(job.id, error);
       })().catch(failure => console.error("Failed to record exhausted task", failure)).finally(() => active.delete(task));
       active.add(task);
     });
   }
-  const shutdown = async () => {
-    if (stopping) return;
+  let shutdownPromise: Promise<void> | undefined;
+  const shutdown = () => {
+    if (shutdownPromise) return shutdownPromise;
     stopping = true;
+    shutdownPromise = (async () => {
     timers.forEach(clearInterval);
-    await Promise.allSettled([...active]);
     await Promise.all(workers.map(worker => worker.close()));
+    // Failure listeners can add durable acknowledgement work while processors close.
+    while (active.size) await Promise.allSettled([...active]);
     await removeWorkerHeartbeat(workerId);
     await closeQueues();
     await db().end();
+    })();
+    return shutdownPromise;
   };
   const stop = () => void shutdown().catch(error => {
     console.error("Shutdown error", error);
@@ -90,7 +98,9 @@ export async function runWorker() {
   process.once("SIGTERM", stop);
   try {
     await Promise.all(workers.map(worker => worker.waitUntilReady()));
-    schedule("Mail reader preparation", async () => {
+    // A signal may finish shutdown while queue readiness is still resolving.
+    if (stopping) return;
+    if (enabled("reader")) schedule("Mail reader preparation", async () => {
       const outcomes = await Promise.allSettled((await pendingReaderResources(MAIL_READER_PREPARATION_BATCH_SIZE)).map(async job => {
         try {
           await prepareReaderResource(job);
@@ -103,15 +113,17 @@ export async function runWorker() {
       const failures = outcomes.filter(result => result.status === "rejected").length;
       if (failures) throw new Error(`Mail reader preparation failed for ${failures} resources`);
     }, MAIL_READER_PREPARATION_INTERVAL_MS);
-    schedule("Attachment scan scheduler", scheduleAttachmentScans, 1000);
-    schedule("Outbox dispatcher", dispatchOutboxBatch, 500);
-    schedule("Work recovery", recoverWorkBatch, 30_000);
-    schedule("Worker heartbeat", () => writeWorkerHeartbeat(workerId), 15_000);
-    schedule("Sensitive content cleanup", purgeExpiredSensitiveContent, 10_000);
-    schedule("Runtime cleanup", cleanupRuntimeStore, 60_000);
-    schedule("Provider identity sync", syncProviderIdentities, 10_000);
+    if (enabled("attachments")) schedule("Attachment scan scheduler", scheduleAttachmentScans, 1000);
+    if (enabled("maintenance")) schedule("Outbox dispatcher", dispatchOutboxBatch, 500);
+    if (enabled("maintenance")) schedule("Work recovery", recoverWorkBatch, 30_000);
+    schedule("Worker heartbeat", () => writeWorkerHeartbeat(workerId, groups), 15_000);
+    if (enabled("maintenance")) schedule("Sensitive content cleanup", purgeExpiredSensitiveContent, 10_000);
+    if (enabled("maintenance")) schedule("Runtime cleanup", cleanupRuntimeStore, 60_000);
+    if (enabled("maintenance")) schedule("Provider identity sync", syncProviderIdentities, 10_000);
     console.log("Envoy PostgreSQL workers started");
-    await Promise.all(workers.map(worker => worker.run()));
+    // A maintenance-only process remains alive through its timers until a signal.
+    if (workers.length) await Promise.all(workers.map(worker => worker.run()));
+    else await new Promise<void>(resolve => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
   } finally {
     await shutdown();
   }

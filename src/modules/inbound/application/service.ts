@@ -1,3 +1,4 @@
+import { callbackEvent } from "@/contracts/callbacks";
 import type { InboundDispatch, InboundInput } from "../contracts";
 import type { CanonicalInboundMessage, WebhookVerification } from "@/integrations/providers/contracts";
 import { MAX_FILE_BYTES } from "@/lib/contracts";
@@ -170,7 +171,6 @@ export function createInboundService(dependencies: InboundDependencies) {
       if (current?.status !== "scanning") return id;
       throw new Error("Inbound message is being processed by another worker");
     }
-    const receivedAt = claimed.rows[0]?.received_at ?? input.ingressReceivedAt!;
     const prefix = `inbound/${id}/${token}`;
     const writtenKeys: string[] = [];
     let rawKey: string | null = null;
@@ -246,34 +246,13 @@ export function createInboundService(dependencies: InboundDependencies) {
         const callback = serviceId ? await client.subscribedCallbacks({ serviceId }) : { rows: [] };
         for (const { id: callbackEndpointId } of callback.rows) {
           const callbackId = dependencies.id("cbx");
-          const payload = {
+          const payload = callbackEvent({
             id: `inbound:${id}:received`,
-            apiVersion: "2026-09-01",
+            apiVersion: "v1",
             type: "inbound.received",
             occurredAt: completed.rows[0].ready_at.toISOString(),
-            data: {
-              inboundMessageId: id,
-              authorDate: authorDate(message.authorDate),
-              ingressReceivedAt: receivedAt.toISOString(),
-              readyAt: completed.rows[0].ready_at.toISOString(),
-
-              serviceId,
-              envelopeRecipients: message.envelopeRecipients,
-              messageId: message.messageId ?? null,
-              replyTo: message.replyTo ?? [],
-              inReplyTo: message.inReplyTo ?? null,
-              references: message.references ?? [],
-              from: address(message.from),
-              to: recipients,
-              cc: message.cc.map(address),
-              subject: message.subject,
-              attachments: attachments.map(file => ({
-                fileName: file.fileName,
-                contentType: file.contentType,
-                size: file.content.byteLength
-              }))
-            }
-          };
+            data: { inboundMessageId: id, serviceId: serviceId! }
+          });
           await client.insertCallback({
             id: callbackId,
             endpointId: callbackEndpointId,

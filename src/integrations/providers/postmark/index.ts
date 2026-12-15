@@ -1,3 +1,4 @@
+import { providerHealthRequest } from "../health-request";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { type CanonicalEventType, CanonicalProviderError, type ProviderModule } from "../contracts";
@@ -180,20 +181,14 @@ export const postmarkModule: ProviderModule = {
         textProvenance: typeof p.TextBody === "string" && p.TextBody ? "NOT_RECORDED" : "UNAVAILABLE",
         attachments,
         authorDate: fields.authorDate ?? (p.Date && Number.isFinite(Date.parse(String(p.Date))) ? new Date(String(p.Date)) : null),
-        receivedAt: new Date()
       };
-    }
-  },
-  reconciliation: {
-    async reconcile() {
-      return "unknown";
     }
   },
   health: {
     async check(context) {
       if (context.config.type !== "postmark" || context.secret.type !== "postmark")
         throw new Error("Invalid Postmark configuration");
-      const response = await fetch("https://api.postmarkapp.com/server", { headers: { "x-postmark-server-token": context.secret.serverToken } });
+      const response = await providerHealthRequest("https://api.postmarkapp.com/server", { headers: { "x-postmark-server-token": context.secret.serverToken } });
       return { healthy: response.ok, details: { status: response.status } };
     }
   },

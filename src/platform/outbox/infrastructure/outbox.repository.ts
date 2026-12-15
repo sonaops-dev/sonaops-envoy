@@ -1,30 +1,37 @@
 import { pool, query, transaction } from "@/platform/database";
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import type {
   DispatchRepository,
-  ExclusiveSession,
+  RepositorySession,
   OutboxReadRepository,
   OutboxRetryRepository,
   RecoveryRepository
 } from "../application/ports";
-import type { OutboxEvent, PreviousOutboxWork, RecoverableWork } from "../contracts";
+import type { ClaimedOutboxEvent, PreviousOutboxWork, RecoverableWork, RecoveryCursor } from "../contracts";
 import { PROVIDER_EVENT_RECEIVED } from "../events";
 
-function dispatchRepository(client: PoolClient): DispatchRepository {
+export function dispatchRepository(client: Pick<Pool | PoolClient, "query">): DispatchRepository {
   return {
-    async listPending(limit) {
-      return (await client.query<OutboxEvent>(`SELECT id,event_type,payload FROM outbox_events
-       WHERE status='pending' AND available_at<=now() ORDER BY available_at,created_at LIMIT $1`, [limit])).rows;
+    async claimPending(limit) {
+      return (await client.query<ClaimedOutboxEvent>(`WITH candidates AS (
+        SELECT id FROM outbox_events WHERE status='pending' AND available_at<=clock_timestamp()
+          AND (lease_expires_at IS NULL OR lease_expires_at<=clock_timestamp())
+        ORDER BY available_at,created_at,id LIMIT $1 FOR UPDATE SKIP LOCKED
+      ) UPDATE outbox_events o SET lease_token=gen_random_uuid()::text,
+        lease_expires_at=clock_timestamp()+interval '60 seconds'
+        FROM candidates c WHERE o.id=c.id RETURNING o.id,o.event_type,o.payload,o.lease_token`, [limit])).rows;
     },
-    async markPublished(id) {
-      await client.query("UPDATE outbox_events SET status='published',published_at=now(),attempt_count=attempt_count+1 WHERE id=$1", [id]);
+    async markPublished(id, token) {
+      return !!(await client.query(`UPDATE outbox_events SET status='published',published_at=clock_timestamp(),
+        attempt_count=attempt_count+1,lease_token=NULL,lease_expires_at=NULL
+        WHERE id=$1 AND lease_token=$2 AND status='pending' AND lease_expires_at>clock_timestamp() RETURNING id`, [id, token])).rowCount;
     },
-    async recordPublicationFailure(id) {
-      return (await client.query<{
-        status: "failed" | "pending";
-      }>(`UPDATE outbox_events SET attempt_count=attempt_count+1,
-           available_at=now()+LEAST(attempt_count+1,30)*interval '2 seconds',
-           status=CASE WHEN attempt_count+1>=20 THEN 'failed' ELSE 'pending' END WHERE id=$1 RETURNING status`, [id])).rows[0].status;
+    async recordPublicationFailure(id, token) {
+      return (await client.query<{ status: "failed" | "pending" }>(`UPDATE outbox_events SET attempt_count=attempt_count+1,
+        available_at=clock_timestamp()+LEAST(attempt_count+1,30)*interval '2 seconds',
+        status=CASE WHEN attempt_count+1>=20 THEN 'failed' ELSE 'pending' END,
+        lease_token=NULL,lease_expires_at=NULL
+        WHERE id=$1 AND lease_token=$2 AND status='pending' AND lease_expires_at>clock_timestamp() RETURNING status`, [id, token])).rows[0]?.status ?? null;
     },
   };
 }
@@ -46,6 +53,17 @@ export const outboxReads: OutboxReadRepository = {
 
 function recoveryRepository(client: PoolClient): RecoveryRepository {
   return {
+    async readCursor() {
+      const row = (await client.query<{ aggregate_type: string | null; aggregate_id: string | null }>(
+        "SELECT aggregate_type,aggregate_id FROM outbox_recovery_cursors WHERE name='work-recovery'")).rows[0];
+      return row?.aggregate_type && row.aggregate_id ? { type: row.aggregate_type, id: row.aggregate_id } : undefined;
+    },
+    async saveCursor(cursor?: RecoveryCursor) {
+      await client.query(`INSERT INTO outbox_recovery_cursors(name,aggregate_type,aggregate_id)
+        VALUES('work-recovery',$1,$2) ON CONFLICT(name) DO UPDATE SET
+        aggregate_type=EXCLUDED.aggregate_type,aggregate_id=EXCLUDED.aggregate_id,updated_at=clock_timestamp()`,
+        [cursor?.type ?? null, cursor?.id ?? null]);
+    },
     async listExhaustedReconciliations(limit) {
       return (await client.query<{
         id: string;
@@ -89,7 +107,7 @@ function recoveryRepository(client: PoolClient): RecoveryRepository {
     },
     async findLatestWork(work) {
       return (await client.query<PreviousOutboxWork>(`SELECT id,status,created_at>now()-interval '2 minutes' AS recent FROM outbox_events
-         WHERE aggregate_type=$1 AND aggregate_id=$2 AND event_type=$3 ORDER BY created_at DESC LIMIT 1`, [work.aggregate_type, work.aggregate_id, work.event_type])).rows[0] ?? null;
+         WHERE aggregate_type=$1 AND aggregate_id=$2 AND event_type=$3 ORDER BY created_at DESC,id DESC LIMIT 1`, [work.aggregate_type, work.aggregate_id, work.event_type])).rows[0] ?? null;
     },
     async markFailed(id) {
       await client.query("UPDATE outbox_events SET status='failed' WHERE id=$1", [id]);
@@ -110,7 +128,7 @@ function recoveryRepository(client: PoolClient): RecoveryRepository {
   };
 }
 
-function exclusive<Repository>(name: string, factory: (client: PoolClient) => Repository): ExclusiveSession<Repository> {
+function exclusive<Repository>(name: string, factory: (client: PoolClient) => Repository): RepositorySession<Repository> {
   return {
     async run(work) {
       const client = await pool().connect();
@@ -134,7 +152,9 @@ function exclusive<Repository>(name: string, factory: (client: PoolClient) => Re
   };
 }
 
-export const dispatchSession = exclusive("envoy-outbox-dispatcher", dispatchRepository);
+export const dispatchSession: RepositorySession<DispatchRepository> = {
+  run: work => work(dispatchRepository(pool())),
+};
 export const recoverySession = exclusive("envoy-work-recovery", recoveryRepository);
 export const retryUnitOfWork = {
   run<T>(work: (repository: OutboxRetryRepository) => Promise<T>) {
@@ -145,7 +165,7 @@ export const retryUnitOfWork = {
         }>("SELECT event_type FROM outbox_events WHERE id=$1 AND status='failed' FOR UPDATE", [id])).rows[0] ?? null;
       },
       async resetFailed(id) {
-        await client.query("UPDATE outbox_events SET status='pending',attempt_count=0,available_at=now() WHERE id=$1", [id]);
+        await client.query("UPDATE outbox_events SET status='pending',attempt_count=0,available_at=now(),lease_token=NULL,lease_expires_at=NULL WHERE id=$1", [id]);
       },
       async auditRetry(id, actor) {
         await client.query("INSERT INTO audit_logs(actor,action,resource_type,resource_id) VALUES ($1,'outbox.retry','outbox_event',$2)", [actor, id]);

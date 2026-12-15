@@ -1,14 +1,15 @@
 "use client";
 import { type Data,EmptyState } from "@/components/admin-console-shared";
-import { AttachmentSafety } from '@/features/attachments/safety';
-import { Callbacks } from "@/features/callbacks/callbacks";
-import { Domains } from '@/features/channels/domains';
-import { ProviderAccounts } from "@/features/channels/provider-accounts";
-import { Services } from "@/features/identity/service-management";
-import { Inbound } from "@/features/inbound/inbound";
-import { Logs } from '@/features/operations/audit-log';
-import { Events } from '@/features/operations/provider-events';
-import { Suppressions } from '@/features/suppressions/suppressions';
+import dynamic from "next/dynamic";
+const AttachmentSafety = dynamic(() => import("@/features/attachments/safety").then(module => module.AttachmentSafety));
+const Callbacks = dynamic(() => import("@/features/callbacks/callbacks").then(module => module.Callbacks));
+const Domains = dynamic(() => import("@/features/channels/domains").then(module => module.Domains));
+const ProviderAccounts = dynamic(() => import("@/features/channels/provider-accounts").then(module => module.ProviderAccounts));
+const Services = dynamic(() => import("@/features/identity/service-management").then(module => module.Services));
+const Inbound = dynamic(() => import("@/features/inbound/inbound").then(module => module.Inbound));
+const Logs = dynamic(() => import("@/features/operations/audit-log").then(module => module.Logs));
+const Events = dynamic(() => import("@/features/operations/provider-events").then(module => module.Events));
+const Suppressions = dynamic(() => import("@/features/suppressions/suppressions").then(module => module.Suppressions));
 
 function Providers({ data }: { data: Data }) {
   return <ProviderAccounts data={data} />;

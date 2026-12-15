@@ -1,15 +1,17 @@
+import { browseAdmin } from "@/platform/database/admin-browse";
+import type { AdminBrowse } from "@/lib/admin-browse";
 import { query } from '@/platform/database';
 import type { InboundMessageDto, RawEventDto } from '@/modules/admin/contracts';
 import type { SafetyRow } from '@/modules/attachments/contracts';
 
 export const inboundAdminReads = {
-  rawEvents: () => query<RawEventDto>(`SELECT r.id,r.native_type,r.provider_event_id,r.signature_valid,r.replay_valid,r.received_at,r.processed_at,r.processing_error,r.processing_attempt_count,r.terminated_at,r.content_purged_at,r.raw_payload_purged_at,pa.name AS account,pa.type
-    FROM raw_provider_events r JOIN provider_accounts pa ON pa.id=r.provider_account_id ORDER BY r.received_at DESC LIMIT 200`),
-  inbound: () => query<InboundMessageDto>(`SELECT i.id,i.service_id,i.content_purged_at,i.from_email,i.to_emails,i.subject,i.status,i.rejection_reason,i.created_at AS received_at,i.author_date,i.ingress_received_at,i.ready_at,s.name AS service,count(a.id) AS attachment_count
+  rawEvents: (options?: AdminBrowse) => browseAdmin<RawEventDto>(`SELECT CASE WHEN r.terminated_at IS NOT NULL THEN 'terminated' WHEN r.processed_at IS NOT NULL THEN 'processed' WHEN r.processing_error IS NOT NULL THEN 'failed' ELSE 'pending' END AS processing_state,r.id,r.native_type,r.provider_event_id,r.signature_valid,r.replay_valid,r.received_at,r.processed_at,r.processing_error,r.processing_attempt_count,r.terminated_at,r.content_purged_at,r.raw_payload_purged_at,pa.name AS account,pa.type
+    FROM raw_provider_events r JOIN provider_accounts pa ON pa.id=r.provider_account_id `, { id: 'id', time: 'received_at', search: ['id','provider_event_id','native_type','account'], status: 'processing_state' }, options),
+  inbound: (options?: AdminBrowse) => browseAdmin<InboundMessageDto>(`SELECT i.id,i.service_id,i.content_purged_at,i.from_email,i.to_emails,i.subject,i.status,i.rejection_reason,i.created_at AS received_at,i.author_date,i.ingress_received_at,i.ready_at,s.name AS service,count(a.id) AS attachment_count
     FROM inbound_messages i
     LEFT JOIN services s ON s.id=i.service_id
     LEFT JOIN inbound_attachments a ON a.inbound_message_id=i.id
-    GROUP BY i.id,s.name ORDER BY i.created_at DESC LIMIT 200`)
+    GROUP BY i.id,s.name `, { id: 'id', time: 'received_at', search: ['id','from_email','subject','service','to_emails::text'], status: 'status', service: 'service_id' }, options)
 };
 
 type InboundDetailRow = {

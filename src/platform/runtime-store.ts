@@ -1,3 +1,4 @@
+import { WORKER_GROUPS, type WorkerGroup } from "./worker-groups";
 import type { PoolClient } from "pg";
 import { db, query, transaction } from "@/platform/database";
 
@@ -58,9 +59,9 @@ export async function reserveScopedRateLimits(requests: RateLimitRequest[]) {
   return transaction(client => reserveRateLimits(client, requests));
 }
 
-export async function writeWorkerHeartbeat(workerId: string) {
-  await query(`INSERT INTO worker_heartbeats(worker_id,last_seen_at) VALUES ($1,now())
-    ON CONFLICT(worker_id) DO UPDATE SET last_seen_at=EXCLUDED.last_seen_at`, [workerId]);
+export async function writeWorkerHeartbeat(workerId: string, groups: WorkerGroup[] = [...WORKER_GROUPS]) {
+  await query(`INSERT INTO worker_heartbeats(worker_id,last_seen_at,groups) VALUES ($1,now(),$2)
+    ON CONFLICT(worker_id) DO UPDATE SET last_seen_at=EXCLUDED.last_seen_at,groups=EXCLUDED.groups`, [workerId, groups]);
 }
 
 export async function removeWorkerHeartbeat(workerId: string) {
@@ -74,8 +75,17 @@ export async function workerHeartbeatAlive() {
   return result.rows[0].alive;
 }
 
+export async function workerGroupsAlive(required: WorkerGroup[] = [...WORKER_GROUPS]) {
+  const rows = (await query<{ name: string }>(
+    "SELECT DISTINCT unnest(groups) AS name FROM worker_heartbeats WHERE last_seen_at>clock_timestamp()-interval '45 seconds'"
+  )).rows;
+  const live = new Set(rows.map(row => row.name));
+  return required.every(group => live.has(group));
+}
+
 export async function cleanupRuntimeStore(limit = 1_000) {
   await query(`DELETE FROM rate_limit_counters WHERE ctid IN (
     SELECT ctid FROM rate_limit_counters WHERE expires_at < now() LIMIT $1)`, [limit]);
   await query("DELETE FROM worker_heartbeats WHERE last_seen_at < now()-interval '1 day'");
+  await query("DELETE FROM admin_sessions WHERE expires_at<clock_timestamp()");
 }

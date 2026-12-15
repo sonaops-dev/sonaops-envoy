@@ -51,3 +51,12 @@ describe("provider reconciliation workflow", () => {
         expect(deps.markReconciled).toHaveBeenCalledWith("att_1", "unknown");
     });
 });
+it("does not convert persistence failure after a definitive reconciliation into unknown", async () => {
+    const markReconciled = vi.fn().mockRejectedValue(new Error("database write failed"));
+    const deps = {
+        getAttemptForReconciliation: vi.fn(async () => ({ id: "att_1", submission_id: "sub_1", provider_account_id: "account_1", external_message_id: "remote_1", request_fingerprint: "hash", status: "unknown" })),
+        markReconciled, reconciler: { reconcile: vi.fn(async (): Promise<"accepted"> => "accepted") },
+    };
+    await expect(createReconciliationWorkflow(deps)("att_1")).rejects.toThrow("database write failed");
+    expect(markReconciled).toHaveBeenCalledExactlyOnceWith("att_1", "accepted");
+});

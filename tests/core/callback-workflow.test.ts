@@ -5,7 +5,7 @@ import type { CallbackClaim } from "@/modules/callbacks/contracts";
 
 const claim: CallbackClaim = {
   id: "delivery", endpointId: "endpoint", url: "https://callback.example.test/receive", eligible: true,
-  payload: { id: "event" }, attempt: 1, secretCiphertext: "cipher", encryptedDek: "dek", keyVersion: "test",
+  payload: { id: "event", apiVersion: "v1", type: "endpoint.test", occurredAt: "2027-01-15T08:00:00.000Z", data: { message: "Envoy callback endpoint test" } }, attempt: 1, generation: "1", secretCiphertext: "cipher", encryptedDek: "dek", keyVersion: "test",
 };
 function fixture(methods: Partial<CallbackRepository>) {
   const repository = new Proxy(methods as CallbackRepository, { get(target, key) {
@@ -27,7 +27,7 @@ describe("callback application boundaries without a database", () => {
       currentDispatch: async () => ({ eligible: false, url: claim.url, secretCiphertext: claim.secretCiphertext }), recordFailure, enqueue });
     await service.deliverCallback(claim.id);
     expect(sent).not.toHaveBeenCalled();
-    expect(recordFailure).toHaveBeenCalledWith(claim.id, 1, expect.objectContaining({ dead: true, message: "CALLBACK_BINDING_OR_SUBSCRIPTION_INVALID" }));
+    expect(recordFailure).toHaveBeenCalledWith(claim.id, "1", expect.objectContaining({ dead: true, message: "CALLBACK_BINDING_OR_SUBSCRIPTION_INVALID" }));
     expect(enqueue).not.toHaveBeenCalled();
   });
   it("does not dispatch a duplicate job while another worker owns the delivery", async () => {

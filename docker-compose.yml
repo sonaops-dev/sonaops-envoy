@@ -1,10 +1,9 @@
-# Copy to docker-compose.yml before using; the server's copy is Git-ignored.
+# Production Compose configuration. Configure the deployment in .env.production.
 name: envoy
 
 x-envoy-service: &envoy-service
   image: envoy:production
-  env_file:
-    - .env.production
+  env_file: [.env.production]
   init: true
   networks:
     - envoy-network
@@ -24,7 +23,7 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-    stop_grace_period: 30s
+    stop_grace_period: 90s
     healthcheck:
       test:
         - CMD
@@ -38,12 +37,16 @@ services:
 
   worker:
     <<: *envoy-service
+    environment:
+      ENVOY_ADMIN_EMAIL: ""
+      ENVOY_ADMIN_PASSWORD: ""
+      ENVOY_SESSION_SECRET: ""
     command: [ "node", "node_modules/tsx/dist/cli.mjs", "src/worker/index.ts" ]
     restart: unless-stopped
     depends_on:
       migrate:
         condition: service_completed_successfully
-    stop_grace_period: 30s
+    stop_grace_period: 90s
 
   migrate:
     <<: *envoy-service

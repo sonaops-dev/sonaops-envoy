@@ -6,7 +6,7 @@ import {readInboundReaderSource} from "@/modules/inbound/sources";
 import {mailReader} from "@/modules/mail-reader/public";
 afterAll(async()=>{await db().end();});
 const bitmap=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWooAAAAASUVORK5CYII=','base64');
-async function seed(html:string,text?:string){return persistInbound({providerAccountId:'pa_mock',webhookEndpointId:'pwe_mock',rawEventId:null!,message:{externalMessageId:`doc-${randomUUID()}`,from:'sender@example.test',to:['inbox@mail.atlas.test'],cc:[],bcc:[],subject:'Original message',html,text,textProvenance:text===undefined?'UNAVAILABLE':'AUTHORED',attachments:[],envelopeRecipients:['inbox@mail.atlas.test'],receivedAt:new Date()}});}
+async function seed(html:string,text?:string){return persistInbound({providerAccountId:'pa_mock',webhookEndpointId:'pwe_mock',rawEventId:null!,message:{externalMessageId:`doc-${randomUUID()}`,from:'sender@example.test',to:['inbox@mail.atlas.test'],cc:[],bcc:[],subject:'Original message',html,text,textProvenance:text===undefined?'UNAVAILABLE':'AUTHORED',attachments:[],envelopeRecipients:['inbox@mail.atlas.test']}});}
 describe('original document facts and unified hosted reader',()=>{
  it('preserves original HTML/text and atomically queues resources as part of a ready copy',async()=>{
   const id=await seed(`<table style="background:#eee"><tr><td><img src="data:image/png;base64,${bitmap.toString('base64')}">Original</td></tr></table>`,'Independent plain part');

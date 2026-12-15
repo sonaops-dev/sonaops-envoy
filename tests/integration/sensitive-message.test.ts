@@ -10,12 +10,12 @@ import { applyCanonicalEvent, processRawProviderEvent } from "@/modules/outbound
 import { prepareSubmission, markAccepted, markUnknown, markDeterminateFailure, markReconciled } from "@/modules/outbound/public";
 import { providerRegistry } from "@/integrations/providers/registry";
 import { ingestProviderWebhook } from "@/modules/inbound/public";
-import { GET as messageApi } from "@/app/api/v2/messages/[id]/route";
+import { GET as messageApi } from "@/app/api/v1/messages/[id]/route";
 import { GET as capabilitiesApi } from "@/app/api/v1/capabilities/route";
 import { objectStore } from "@/platform/storage/object-store";
 import { uploadOutboundFile } from "@/modules/attachments/public";
 import { scanClean } from "../helpers/scanner";
-import { purgeContent } from "@/modules/identity/public";
+import { purgeContent } from "@/modules/content-lifecycle/public";
 import { processDelivery } from "@/worker/delivery";
 import { db, query } from "@/platform/database";
 

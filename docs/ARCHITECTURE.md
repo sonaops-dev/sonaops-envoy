@@ -33,7 +33,7 @@ Modules import each other's `public.ts` or `contracts.ts`. The exact `inbound/so
 
 ## Diagnostic ownership
 
-Transport diagnostics and current delivery observations belong to Envoy, independently of caller business execution or caller observation health. Public/admin reads share the canonical projection; bounded provider adapters create finite safe facts before raw-content erasure. Complete delivery revisions fence current submission/attempt identity and outcome. Verified provider actual RFC Message-ID confirmation fills only a previously unknown exact attempt identity; its independent `identity_confirmed` submission fact advances the existing outbound stream without a delivery-state transition or acceptance callback. Provider external IDs never become RFC IDs by inference. See [MAIL_DIAGNOSTICS.md](MAIL_DIAGNOSTICS.md) for v2 routes, canonical schemas, retry responsibility, historical conversion and privacy invariants, and [API correlation semantics](API.md#outbound-rfc-message-id-and-standard-replies).
+Transport diagnostics and current delivery observations belong to Envoy, independently of caller business execution or caller observation health. Public/admin reads share the canonical projection; bounded provider adapters create finite safe facts before raw-content erasure. Complete delivery revisions fence current submission/attempt identity and outcome. Verified provider actual RFC Message-ID confirmation fills only a previously unknown exact attempt identity; its independent `identity_confirmed` submission fact advances the existing outbound stream without a delivery-state transition or acceptance callback. Provider external IDs never become RFC IDs by inference. See [MAIL_DIAGNOSTICS.md](MAIL_DIAGNOSTICS.md) for Service API routes, canonical schemas, retry responsibility, historical conversion and privacy invariants, and [API correlation semantics](API.md#outbound-rfc-message-id-and-standard-replies).
 
 ## Service identity and routing
 
@@ -102,7 +102,7 @@ Accepting a message persists its message, recipient/submission state and Outbox 
 
 ## Ordered database upgrades
 
-`db/migrations/001_initial.sql` is the original application baseline. The ordered V2 migration removes
+`db/migrations/001_initial.sql` is the original application baseline. The ordered second migration removes
 the per-domain inbound provider column while retaining existing domains, bindings and mail. Future structure
 changes append contiguous SQL versions. The
 SHA-256 manifest records each migration. `pnpm db:generate` writes a current `db/schema.sql` from typed definitions,

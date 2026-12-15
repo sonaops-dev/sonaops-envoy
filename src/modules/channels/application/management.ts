@@ -91,8 +91,8 @@ export function createManagementService(repository: ManagementRepository, unitOf
     let health: { healthy: boolean; details?: Record<string, unknown> };
     try {
       health = await account.module.health.check(account.context)
-    } catch (error) {
-      health = { healthy: false, details: { error: error instanceof Error ? error.message : "Connection failed" } }
+    } catch {
+      health = { healthy: false, details: { error: "PROVIDER_HEALTH_CHECK_FAILED" } }
     }
     await unitOfWork.run(async client => {
       await client.lockProviderAccount({ id: id });

@@ -45,7 +45,7 @@ Run `pnpm db:setup` against the target PostgreSQL database before starting Web o
 database or applies missing ordered migrations to an existing supported schema, then invokes BullMQ's official
 PostgreSQL initializer. Application migrations run under one advisory transaction lock with checksum and complete
 catalog verification. Re-running setup validates without replaying SQL; schema drift is rejected without repair or
-business-data removal. This fresh-project baseline has one V1 migration; initialize a new database for this version.
+business-data removal. Existing installations upgrade in place through the ordered migration history. Completed migrations and business data remain intact.
 
 ```bash
 pnpm install
@@ -88,7 +88,7 @@ The API returns `202 Accepted` after the message, recipient deliveries, and outb
 transaction. The request contract rejects provider names, provider accounts, scheduling options, and other
 provider-specific fields.
 
-The service API is self-describing at `GET /api/v1` and `GET /api/v1/openapi.json`. Authenticated resources include:
+All Service operations use `/api/v1` with one contract. The service API is self-describing at `GET /api/v1` and `GET /api/v1/openapi.json`. Authenticated resources include:
 
 | Resource                | Operations                                                                       |
 |-------------------------|----------------------------------------------------------------------------------|
@@ -142,10 +142,10 @@ signed event callback delivery, and **Audit Log** to review administrator action
 
 Production deployment builds the Docker image from a server-side Git checkout and runs separate Web and Worker
 containers with Docker Compose. The application binds to loopback port `6178`; an HTTPS reverse proxy on the same host
-publishes it. Copy `docker-compose.example.yml` to the Git-ignored `docker-compose.yml` and the shared `.env.example` to
-`.env.production` before deployment. Configure a database reachable from the containers and switch object storage to
-`s3` with your R2 settings. PostgreSQL, R2, and secrets are provided through `.env.production`. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) or the
-[Chinese guide](docs/DEPLOYMENT.zh-CN.md).
+publishes it. Use the tracked `docker-compose.yml` directly and copy `.env.example` to the single
+Git-ignored `.env.production` file. Configure the shared DATABASE_URL, S3/R2 storage,
+credentials and keys in that file. Compose loads it for Web, Worker and migrations. See
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) or the [Chinese guide](docs/DEPLOYMENT.zh-CN.md).
 Before each image build, run `sh scripts/check-deployment-source.sh` to reject modified or untracked source while
 preserving Git-ignored server configuration. A successful `git pull --ff-only` does not remove untracked old files.
 

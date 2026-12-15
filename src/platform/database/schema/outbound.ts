@@ -134,6 +134,7 @@ export const submissions = pgTable("submissions", {
   deferCount: integer("defer_count").default(0).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 }, (table): PgTableExtraConfigValue[] => [
   index("submissions_message").using("btree", table.messageId.asc().nullsLast()),
   index("submissions_recovery").using("btree", table.status.asc().nullsLast(), table.updatedAt.asc().nullsLast()).where(sql`(status = ANY (ARRAY['queued'::text, 'deferred'::text, 'submitting'::text, 'unknown'::text]))`),
@@ -177,7 +178,9 @@ export const submissionAttempts = pgTable("submission_attempts", {
   retryAuthorizedBy: text("retry_authorized_by"),
   reconciliationCount: integer("reconciliation_count").default(0).notNull(),
   reconcileAfter: timestamp("reconcile_after", { withTimezone: true, mode: 'string' }),
+  usageRecipientCount: integer("usage_recipient_count").notNull(),
 }, (table): PgTableExtraConfigValue[] => [
+  check("attempt_usage_recipient_count_check", sql`usage_recipient_count >= 0`),
   check("submission_attempts_diagnostic_check", sql`valid_mail_diagnostic(diagnostic)`),
   index("attempts_external_idx").using("btree", table.providerAccountId.asc().nullsLast(), table.externalMessageId.asc().nullsLast()),
   index("attempts_reconcile_due").using("btree", table.reconcileAfter.asc().nullsLast()).where(sql`(status = ANY (ARRAY['unknown'::text, 'reconciling'::text]))`),
@@ -287,6 +290,7 @@ export const rawProviderEvents = pgTable("raw_provider_events", {
   securityVersion: integer("security_version").default(0).notNull(),
   processingAttemptCount: integer("processing_attempt_count").default(0).notNull(),
   nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+  claimGeneration: bigint("claim_generation", { mode: "bigint" }).default(sql`0`).notNull(),
 }, (table): PgTableExtraConfigValue[] => [
   index("raw_events_retry_due").using("btree", table.nextAttemptAt.asc().nullsLast()).where(sql`(processed_at IS NULL)`),
   index("raw_provider_events_pending_idx").using("btree", table.processedAt.asc().nullsLast(), table.receivedAt.asc().nullsLast()),

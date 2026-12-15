@@ -1,4 +1,5 @@
 import { loadEnvConfig } from "@next/env";
+import { closeQueues } from "../src/platform/queues";
 import { db } from "../src/platform/database";
 import { retentionOptions, runRetention } from "../src/platform/retention/public";
 
@@ -11,6 +12,6 @@ async function main() {
     const result = await runRetention(options);
     console.log(JSON.stringify({ mode: options.apply ? "apply" : "dry-run", batchSize: options.batchSize, result }, null, 2));
     if (Object.values(result).some(item => item.failed)) process.exitCode = 1;
-  } finally { await db().end(); }
+  } finally { await closeQueues(); await db().end(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

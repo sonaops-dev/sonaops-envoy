@@ -3,6 +3,7 @@ export type OutboxEvent = {
   event_type: string;
   payload: Record<string, string>;
 };
+export type ClaimedOutboxEvent = OutboxEvent & { lease_token: string };
 export type RecoveryCursor = {
   type: string;
   id: string;

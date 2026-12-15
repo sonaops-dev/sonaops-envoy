@@ -1,16 +1,16 @@
 import type { UnitOfWork } from "@/platform/transactions";
-import type { OutboxEvent, PreviousOutboxWork, RecoverableWork, RecoveryCursor } from "../contracts";
+import type { ClaimedOutboxEvent, OutboxEvent, PreviousOutboxWork, RecoverableWork, RecoveryCursor } from "../contracts";
 
-export interface ExclusiveSession<Repository> {
+export interface RepositorySession<Repository> {
   run<T>(work: (repository: Repository) => Promise<T>): Promise<T | null>;
 }
 
 export interface DispatchRepository {
-  listPending(limit: number): Promise<OutboxEvent[]>;
+  claimPending(limit: number): Promise<ClaimedOutboxEvent[]>;
 
-  markPublished(id: string): Promise<void>;
+  markPublished(id: string, token: string): Promise<boolean>;
 
-  recordPublicationFailure(id: string): Promise<"failed" | "pending">;
+  recordPublicationFailure(id: string, token: string): Promise<"failed" | "pending" | null>;
 }
 
 export interface OutboxReadRepository {
@@ -30,6 +30,10 @@ export interface OutboxRetryRepository {
 }
 
 export interface RecoveryRepository {
+  readCursor(): Promise<RecoveryCursor | undefined>;
+
+  saveCursor(cursor?: RecoveryCursor): Promise<void>;
+
   listExhaustedReconciliations(limit: number): Promise<{
     id: string;
   }[]>;
@@ -55,8 +59,8 @@ export interface QueueJobs {
 }
 
 export interface OutboxDependencies {
-  dispatch: ExclusiveSession<DispatchRepository>;
-  recovery: ExclusiveSession<RecoveryRepository>;
+  dispatch: RepositorySession<DispatchRepository>;
+  recovery: RepositorySession<RecoveryRepository>;
   reads: OutboxReadRepository;
   retries: UnitOfWork<OutboxRetryRepository>;
   jobs: QueueJobs;

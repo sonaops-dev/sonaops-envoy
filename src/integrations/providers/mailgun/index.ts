@@ -1,3 +1,4 @@
+import { providerHealthRequest } from "../health-request";
 import { simpleParser } from "mailparser";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { CanonicalEventType, ProviderModule } from "../contracts";
@@ -192,13 +193,7 @@ export const mailgunModule: ProviderModule = {
           content: new Uint8Array(file.content),
           contentId: file.cid
         })) : [...multipartAttachments, ...jsonAttachments],
-        receivedAt: new Date(Number(text("timestamp") || Date.now() / 1000) * 1000)
       };
-    }
-  },
-  reconciliation: {
-    async reconcile() {
-      return "unknown";
     }
   },
   health: {
@@ -206,7 +201,7 @@ export const mailgunModule: ProviderModule = {
       if (context.config.type !== "mailgun" || context.secret.type !== "mailgun")
         throw new Error("Invalid Mailgun configuration");
       const host = context.config.region === "eu" ? "https://api.eu.mailgun.net" : "https://api.mailgun.net";
-      const response = await fetch(`${host}/v3/domains`, { headers: { authorization: `Basic ${Buffer.from(`api:${context.secret.apiKey}`).toString("base64")}` } });
+      const response = await providerHealthRequest(`${host}/v3/domains`, { headers: { authorization: `Basic ${Buffer.from(`api:${context.secret.apiKey}`).toString("base64")}` } });
       return { healthy: response.ok, details: { status: response.status } };
     }
   },

@@ -57,7 +57,7 @@ Set the desired `ENVOY_RETENTION_*_DAYS` values; unset policies are disabled. Pr
 apply with `pnpm data:cleanup --apply` (in Compose: `docker compose run --rm worker pnpm data:cleanup --apply`).
 The command processes bounded batches and reports counts. Re-run for further eligible batches. It excludes active or
 unknown deliveries and required recovery/callback work, preserves IDs and idempotency summaries, and keeps audit
-identity/action/time while optionally clearing old details. Object deletion is retriable; retain object-store backups
+identity/action/time while optionally clearing old details. Authenticated deletion and age-based retention share one erasure use case. Erasure removes caller headers, metadata, tags, attachment names and snapshots as well as bodies, and clears associated callback payloads. Database tombstones and physical deletion intents commit together. Storage deletion follows the commit and retries from the durable intent even when the original object is already gone. Object deletion is retriable; retain object-store backups
 according to the same retention policy. Cleared message content and attachment downloads cannot be recovered through
 Envoy; inspect the dry-run before applying.
 
@@ -221,3 +221,56 @@ Publish the required records on your DNS platform, then use **Verify DNS**. Veri
 Delete unused local resources. Archive referenced resources when retaining history: domain archive removes Service send/receive grants; provider association archive removes only Service sending grants. Restore reuses the existing local resource and requires removed Service grants to be configured again. The remote domain and mail history remain retained.
 
 Current implementation uses periodic synchronization; immediate domain webhook invalidation and separate provider sending/receiving readiness remain future extensions. Registration keeps its existing create-if-missing behavior; synchronization only discovers and reads existing Resend domains.
+
+## Worker resource isolation
+
+Set WORKER_GROUPS to a comma-separated subset of delivery, events, callbacks, attachments,
+reconciliation, maintenance and reader. An unset value runs every group. Run at least one instance
+of every group across the deployment. Dedicated maintenance instances keep privacy cleanup,
+Outbox dispatch, recovery and provider identity synchronization independent of slow sending.
+Budget DATABASE_POOL_SIZE and QUEUE_POOL_SIZE across all replicas before increasing concurrency.
+
+Monitor /api/health for Web admission and /api/health/delivery for the complete delivery system.
+The latter requires fresh heartbeats covering every execution group and rejects overdue Outbox
+work or sensitive content cleanup. A healthy Web response alone cannot prove mail is being sent.
+During shutdown processors stop before their final failure acknowledgements are drained and the
+database closes. Give containers more than the maximum external request duration to finish.
+
+## Historical console searches
+
+Inbound mail, provider events, canonical events, callback deliveries, audit history, failed work and
+suppressions use server-side search and 50-record pages. Search IDs or text, optionally select a
+status/event/action and a Service ID for Service-owned mail, callback and suppression records.
+Each table has an independent Older link and a Latest link. Search submissions reset page cursors.
+The URL retains active filters so a historical investigation can be bookmarked. Cursor order uses
+full PostgreSQL timestamp precision and a stable ID tie-breaker. Deleted records do not invalidate
+the remaining cursor. An invalid cursor must be cleared before restarting the search.
+
+
+## Outbox dispatch and recovery
+
+Dispatchers atomically claim up to eight immediately executable events using PostgreSQL row locks with SKIP LOCKED, then publish outside the claiming transaction. Every claim has a unique token and a 60-second expiry. Only the current unexpired token can acknowledge publication or record publication failure. Republishing after an interrupted acknowledgement uses the original Outbox ID as the BullMQ job ID. Multiple dispatcher replicas may run concurrently.
+
+Recovery scans save their aggregate cursor in outbox_recovery_cursors after each examined candidate. One recovery session runs at a time, and the next replica or restarted process resumes from the saved position. An empty suffix resets the cursor for the next complete pass. Monitor due-work age as well as job counts. Expired publication claims remain pending and become eligible for another dispatcher automatically.
+
+
+Physical deletion uses a short database transaction to retire an object key and record its deletion token and expiry. Storage I/O runs after commit. Upload completion rejects keys whose deletion has begun, and permanently retired keys cannot be uploaded again. An expired claim is recoverable by another cleaner. Stale completions and failure reports cannot alter a newer claim. Keep retired key records as part of database backups.
+
+Every retention preview and apply result includes inboundChanges and outboundChanges, with per-Service previous floor, through position and eligible/applied prefix counts. The 90-day stream policy runs independently of optional content policies. Preview acquires bounded stream locks for a consistent plan and performs no deletion. Apply reports the plan it executes, and concurrent newly eligible data can change a later plan.
+
+Retired object keys are never reused. Physical deletion audits repeat once per day from an indexed due schedule, using the same bounded cleanup batch as pending deletions. This catches storage PUT requests that finish after an orphan was deleted and whose uploader subsequently crashed. Preview includes due audits without changing the schedule. Each claimed key moves to its next daily audit before storage I/O, while failed current deletions retain their own retry schedule. Monitor audit backlog age alongside pending deletion failures. Object-store version history, retention locks and backups retain their independent policies.
+
+## Published Outbox archive
+
+Set `ENVOY_RETENTION_OUTBOX_DAYS` to opt into archiving completed published queue intents. It is disabled
+when unset or zero. `pnpm data:cleanup` reports eligible candidates without modifying them, and `--apply`
+atomically copies the full original row into `outbox_event_archive` before removing its active copy.
+The archive preserves stable IDs, payload, publication timestamps, retry counts and claim fields. It has no
+automatic deletion policy. The pass is bounded by `ENVOY_RETENTION_BATCH_SIZE`.
+
+Pending or failed publications, live claims, waiting/active/failed queue jobs, unresolved submissions,
+unknown attempts and recoverable callback dead letters remain active. Only fully terminal submission,
+reconciliation and delivered/terminated callback work is eligible. Other work types remain active until
+a terminal archival policy is defined. Archive inspection is an operator database read, never a replay API.
+
+Provider-event processors and callback HTTP attempts use a monotonic claim_generation independent of their resettable retry budgets. Claims and explicit administrative replay advance the generation. Final authorization, completion and failure writes compare the current generation, so a timed-out worker cannot overwrite a new attempt even after an administrator resets the attempt count.

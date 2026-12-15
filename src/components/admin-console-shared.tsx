@@ -298,7 +298,7 @@ export const dataTablePagination: PaginationProps = {
   showTotal: true,
 };
 
-export function DataTable({
+export function DataTable<Item extends Row>({
   data,
   columns,
   minWidth,
@@ -307,8 +307,8 @@ export function DataTable({
   pagination = dataTablePagination,
   searchable = true,
 }: {
-  data: Row[];
-  columns: TableColumnProps<Row>[];
+  data: Item[];
+  columns: TableColumnProps<Item>[];
   minWidth?: string;
   emptyText?: string;
   bordered?: boolean;
@@ -327,7 +327,7 @@ export function DataTable({
         <Input.Search className={styles.search} allowClear placeholder="Search loaded records" aria-label="Search loaded records" value={search} onChange={next => { setSearch(next); setPage(1); }} />
         <Typography.Text type="secondary">{term ? `${filtered.length} of ${data.length}` : data.length} {data.length === 1 ? "record" : "records"} loaded</Typography.Text>
       </div>}
-    <Table<Row>
+    <Table<Item>
       size="default"
       tableLayoutFixed
       border={bordered}

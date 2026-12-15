@@ -11,8 +11,10 @@ coverage
 docs
 tests
 scripts/*
+!scripts/check-runtime-image.mjs
+!scripts/retention.ts
+!scripts/callback-cutover.ts
 !scripts/migrate.ts
 !scripts/require-production-storage.sh
 docker-compose.yml
-docker-compose.example.yml
 README.md

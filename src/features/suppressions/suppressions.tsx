@@ -1,5 +1,5 @@
 "use client";
-import { ActionButton,ActionForm,type Data,DataTable,date,Field,formValue,type FormValues,Notice,optionalValue,Panel,requiredRule,rows,Submit,TableCard,useAction,value } from "@/components/admin-console-shared";
+import { ActionButton,ActionForm,type Data,DataTable,date,Field,formValue,type FormValues,Notice,optionalValue,Panel,requiredRule,Submit,TableCard,useAction,value } from "@/components/admin-console-shared";
 import styles from "@/components/admin-views.module.css";
 import { Grid,Input,Select,Space } from "@arco-design/web-react";
 import { IconDelete } from "@arco-design/web-react/icon";
@@ -8,8 +8,8 @@ export function Suppressions({ data }: { data: Data }) {
   const reasonLabels: Record<string,string>={hard_bounce:"Previous hard bounce",soft_bounce_threshold:"Soft bounce threshold reached within 30 days",complained:"Recipient complaint",suppressed:"Provider suppression",unsubscribe:"Unsubscribed",manual:"Manual suppression"};
   const action = useAction();
   const [scope, setScope] = useState<"global" | "service" | "list">("global");
-  const services = rows(data.services);
-  const suppressions = rows(data.suppressions);
+  const services = (data.services ?? []);
+  const suppressions = (data.suppressions ?? []);
 
   async function submit(values: FormValues) {
     try {
@@ -41,7 +41,7 @@ export function Suppressions({ data }: { data: Data }) {
         <Notice notice={action.notice} />
       </Panel>
       <TableCard title="Suppressions">
-        <DataTable
+        <DataTable pagination={false} searchable={false}
           data={suppressions}
           columns={[
             { title: "Email", render: (_, suppression) => value(suppression, "email_normalized") },

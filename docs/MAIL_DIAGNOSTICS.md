@@ -34,25 +34,25 @@ The shared delivery presentation distinguishes ordinary progress, successful com
 
 ## Pre-acceptance submission rejection
 
-All RFC 9457 Problem responses include explicit nullable `diagnostic`; the formal envelope schema is `docs/contracts/submission-problem.schema.json`. A rejected `POST /api/v1/messages` has no message/delivery resource, so callers persist this safe diagnostic as an execution result and retain the request ID. The authenticated request log stores the same diagnostic; `GET /api/v2/requests/{requestId}` returns it. Historical generic validation records retain `VALIDATION_FAILED` with `NOT_RECORDED` and no inferred specific reason.
+All RFC 9457 Problem responses include explicit nullable `diagnostic`; the formal envelope schema is `docs/contracts/submission-problem.schema.json`. A rejected `POST /api/v1/messages` has no message/delivery resource, so callers persist this safe diagnostic as an execution result and retain the request ID. The authenticated request log stores the same diagnostic; `GET /api/v1/requests/{requestId}` returns it. Historical generic validation records retain `VALIDATION_FAILED` with `NOT_RECORDED` and no inferred specific reason.
 
 Schema validation classifies an invalid recipient only from typed Zod `invalid_format` / `format=email` issues at exactly `to|cc|bcc`, nonnegative integer index, `email`. This produces `INVALID_RECIPIENT` / reason `INVALID_RECIPIENT`, source `ENVOY`, stage `PREPARATION`. Other validation produces coarse `VALIDATION_FAILED`, null reason and `CATEGORY_ONLY`. Sender/reply address validation, non-string values, duplicates and unrelated fields never become guessed recipient-format errors. Issue messages, input values and request content are never diagnostic evidence. HTTP Problem `code` keeps its validation category and canonical `diagnostic` supplies the proven reason; neither grants a retry or changes acceptance semantics.
 
-## Versioned reads and stable change signals
+## Service reads and stable change signals
 
 Diagnostic read routes are exclusively:
 
-- `GET /api/v2/messages/{id}`
-- `GET /api/v2/messages/{id}/attempts`
-- `GET /api/v2/messages/{id}/events`
-- `GET /api/v2/deliveries`
-- `GET /api/v2/deliveries/{id}`
-- `GET /api/v2/events`
-- `GET /api/v2/requests/{requestId}`
+- `GET /api/v1/messages/{id}`
+- `GET /api/v1/messages/{id}/attempts`
+- `GET /api/v1/messages/{id}/events`
+- `GET /api/v1/deliveries`
+- `GET /api/v1/deliveries/{id}`
+- `GET /api/v1/events`
+- `GET /api/v1/requests/{requestId}`
 
 The message response has `deliveries:[{...snapshot,recipient,recipientName,recipientRole,engagement,compliance}]`. Recipient identity stays outside a caller's persisted transport observation. Attempts are a paginated typed history including `id`, `submissionId`, `number`, finite `status`, `outcomeDeterminate`, canonical `diagnostic`, RFC Message-ID confirmation, timestamps and recipient associations. Native provider IDs and raw responses are not public.
 
-The former v1 diagnostic reads are retired without aliases. v1 submissions, explicit retry/cancel operations, capabilities, attachments, inbound APIs, callback signing and outbound change feed retain their authority and semantics. Callbacks/feed are change signals; consumers fetch current v2 snapshots and fence observations using delivery revision and current submission/attempt identity. The single OpenAPI catalog remains `/api/v1/openapi.json`; diagnostic read operations explicitly select the `/api/v2` server.
+All Service reads and writes use `/api/v1`. Callbacks and feeds are change signals; consumers fetch current resource snapshots and fence observations using delivery revision and current submission/attempt identity. The single OpenAPI catalog is `/api/v1/openapi.json` with one shared server definition. Previous diagnostic routes are removed without aliases or redirects.
 
 `identity_confirmed` is an independent submission-scoped correlation fact. A verified provider actual RFC header may
 fill an unknown exact attempt once, including after terminal delivery, without changing the delivery snapshot/revision.

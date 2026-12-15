@@ -1,7 +1,8 @@
+import { purgeContent } from "@/modules/content-lifecycle/public";
 import { transactionContext } from "@/platform/database";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { query, transaction } from "@/platform/database";
-import { completeObjectUploads, registerObjectUpload } from "@/platform/storage/object-cleanup/public";
+import { cleanupOrphanObjects, completeObjectUploads, registerObjectUpload } from "@/platform/storage/object-cleanup/public";
 import { createId } from "@/platform/ids";
 import { retentionOptions, runRetention } from "@/platform/retention/public";
 import type { ObjectStore } from "@/platform/storage/object-store";
@@ -68,13 +69,13 @@ describe("bounded content retention", () => {
     expect((await runRetention(options(true), fakeStore)).messages.applied).toBe(0);
   });
 
-  it("preserves correlation metadata and structured errors when deleting sensitive bodies", async () => {
+  it("clears caller content while preserving structured transport facts", async () => {
     const id = await message("failed");
     const error = {source:"PROVIDER",code:"MAILBOX_PERMANENTLY_REJECTED",reasonCode:"MAILBOX_NOT_FOUND",stage:"RECIPIENT_DELIVERY",detailAvailability:"SPECIFIC",evidence:{smtpStatus:"5.1.1"},occurredAt:null};
     await query("UPDATE messages SET metadata=$2,provider_tags=$3 WHERE id=$1", [id, { orderId: "123" }, { purpose: "receipt" }]);
     await query("UPDATE deliveries SET diagnostic=$2 WHERE id=$1", [id, error]);
     await runRetention(options(true), store());
-    expect((await query("SELECT metadata,provider_tags,subject,text_body FROM messages WHERE id=$1", [id])).rows[0]).toEqual({ metadata: { orderId: "123" }, provider_tags: { purpose: "receipt" }, subject: "", text_body: "" });
+    expect((await query("SELECT metadata,provider_tags,subject,text_body FROM messages WHERE id=$1", [id])).rows[0]).toEqual({ metadata: {}, provider_tags: {}, subject: "", text_body: "" });
     expect((await query("SELECT diagnostic FROM deliveries WHERE id=$1", [id])).rows[0].diagnostic).toEqual(error);
   });
 
@@ -91,13 +92,13 @@ describe("bounded content retention", () => {
     await query("UPDATE deliveries SET lifecycle_status='delivered' WHERE id=$1", [unknown]);
     const second = await runRetention(options(true), storage);
     expect(second.messages.applied).toBe(1);
-    expect(second.outboundFiles.applied).toBe(1);
+    expect(second.outboundFiles.applied).toBe(0);
     expect(storage.delete).toHaveBeenCalledExactlyOnceWith(file.key);
-    expect((await query("SELECT sha256,file_name,content_purged_at FROM outbound_files WHERE id=$1", [file.id])).rows[0]).toMatchObject({ sha256: "retained-hash", file_name: "private.txt", content_purged_at: expect.any(Date) });
-    expect((await query("SELECT attachment_snapshot FROM messages WHERE id=$1", [done])).rows[0].attachment_snapshot).toEqual([{ fileId: file.id, objectKey: file.key, fileName: "private.txt" }]);
+    expect((await query("SELECT sha256,file_name,content_purged_at FROM outbound_files WHERE id=$1", [file.id])).rows[0]).toMatchObject({ sha256: "retained-hash", file_name: "", content_purged_at: expect.any(Date) });
+    expect((await query("SELECT attachment_snapshot FROM messages WHERE id=$1", [done])).rows[0].attachment_snapshot).toEqual([]);
   });
 
-  it("retries expired outbound-file deletion without losing metadata or the purge reference", async () => {
+  it("commits file tombstones before deleting bytes and retains failed deletion intent", async () => {
     const file = await outboundFile();
     const storage = store();
     vi.mocked(storage.delete).mockRejectedValueOnce(new Error("storage unavailable"));
@@ -105,12 +106,47 @@ describe("bounded content retention", () => {
     try {
       expect((await runRetention(options(false), storage)).outboundFiles.eligible).toBe(1);
       expect(storage.delete).not.toHaveBeenCalled();
-      expect((await runRetention(options(true), storage)).outboundFiles.failed).toBe(1);
-      expect((await query("SELECT object_key,content_purged_at FROM outbound_files WHERE id=$1", [file.id])).rows[0]).toEqual({ object_key: file.key, content_purged_at: null });
-      expect((await runRetention(options(true), storage)).outboundFiles.applied).toBe(1);
+      const first = await runRetention(options(true), storage);
+      expect(first.outboundFiles.applied).toBe(1);
+      expect(first.objectDeletions.failed).toBe(1);
+      expect((await query("SELECT object_key,content_purged_at FROM outbound_files WHERE id=$1", [file.id])).rows[0]).toEqual({ object_key: file.key, content_purged_at: expect.any(Date) });
+      await query("UPDATE pending_object_deletions SET available_at=now() WHERE object_key=$1", [file.key]);
+      expect((await runRetention(options(true), storage)).objectDeletions.applied).toBe(1);
       expect((await runRetention(options(true), storage)).outboundFiles.applied).toBe(0);
       expect(storage.delete).toHaveBeenCalledTimes(2);
     } finally { log.mockRestore(); }
+  });
+
+  it("keeps deletion durable when storage deletes bytes but loses its acknowledgement", async () => {
+    const file = await outboundFile(), bytes = new Set([file.key]);
+    const storage = store();
+    vi.mocked(storage.delete).mockImplementationOnce(async key => {
+      bytes.delete(key);
+      throw new Error("deletion acknowledgement lost");
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = await runRetention(options(true), storage);
+      expect(result.outboundFiles.applied).toBe(1);
+      expect(result.objectDeletions.failed).toBe(1);
+      expect(bytes.size).toBe(0);
+      expect((await query("SELECT content_purged_at FROM outbound_files WHERE id=$1", [file.id])).rows[0].content_purged_at).toBeInstanceOf(Date);
+      expect((await query("SELECT object_key FROM pending_object_deletions WHERE object_key=$1", [file.key])).rowCount).toBe(1);
+      await query("UPDATE pending_object_deletions SET available_at=now() WHERE object_key=$1", [file.key]);
+      expect((await runRetention(options(true), storage)).objectDeletions.applied).toBe(1);
+    } finally { log.mockRestore(); }
+  });
+
+  it("uses the same erasure contract for automatic then explicit deletion", async () => {
+    const id = await message("canceled");
+    await query("UPDATE messages SET headers=$2,metadata=$3,provider_tags=$3 WHERE id=$1", [id, { "X-Private": "secret" }, { private: "secret" }]);
+    await runRetention(options(true), store());
+    const first = await purgeContent("message", id, "svc_atlas_auth");
+    const second = await purgeContent("message", id, "svc_atlas_auth");
+    expect(second).toEqual(first);
+    expect((await query("SELECT headers,metadata,provider_tags,attachment_snapshot FROM messages WHERE id=$1", [id])).rows[0]).toEqual({
+      headers: {}, metadata: {}, provider_tags: {}, attachment_snapshot: [],
+    });
   });
 
   it("protects unresolved submission attempts even when recipient projections are terminal", async () => {
@@ -152,7 +188,7 @@ describe("bounded content retention", () => {
     await query("UPDATE callback_deliveries SET status='delivered',delivered_at=now() WHERE id=$1", [callback]);
     const second = await runRetention(options(true), store());
     expect(second.messages.applied).toBe(1);
-    expect(second.rawEvents.applied).toBe(1);
+    expect(second.rawEvents.applied).toBe(0);
   });
 
   it("keeps terminal message content while a callback still requires delivery or replay", async () => {
@@ -166,7 +202,7 @@ describe("bounded content retention", () => {
     expect((await query("SELECT id FROM messages WHERE id=$1 AND content_purged_at IS NULL", [id])).rowCount).toBe(1);
   });
 
-  it("retries object deletion failures without discarding the raw event reference", async () => {
+  it("commits raw event erasure and retries physical deletion from its durable intent", async () => {
     const id = createId("retentionraw");
     created.raw.push(id);
     await query(`INSERT INTO raw_provider_events(id,provider_account_id,webhook_endpoint_id,native_type,signature_valid,replay_valid,raw_body,raw_object_key,headers,received_at,processed_at)
@@ -177,17 +213,20 @@ describe("bounded content retention", () => {
     try {
       expect((await runRetention(options(false), fakeStore)).rawEvents.eligible).toBe(1);
       expect(fakeStore.delete).not.toHaveBeenCalled();
-      expect((await runRetention(options(true), fakeStore)).rawEvents.failed).toBe(1);
+      const first = await runRetention(options(true), fakeStore);
+      expect(first.rawEvents.applied).toBe(1);
+      expect(first.objectDeletions.failed).toBe(1);
       const failed = (await query<{ raw_object_key: string; content_purged_at: Date | null }>("SELECT raw_object_key,content_purged_at FROM raw_provider_events WHERE id=$1", [id])).rows[0];
-      expect(failed).toEqual({ raw_object_key: "retention/raw", content_purged_at: null });
-      expect((await runRetention(options(true), fakeStore)).rawEvents.applied).toBe(1);
+      expect(failed).toEqual({ raw_object_key: null, content_purged_at: expect.any(Date) });
+      await query("UPDATE pending_object_deletions SET available_at=now() WHERE object_key='retention/raw'");
+      expect((await runRetention(options(true), fakeStore)).objectDeletions.applied).toBe(1);
       expect((await query("SELECT id FROM raw_provider_events WHERE id=$1 AND raw_body IS NULL AND raw_object_key IS NULL AND content_purged_at IS NOT NULL", [id])).rowCount).toBe(1);
       expect((await runRetention(options(true), fakeStore)).rawEvents.applied).toBe(0);
       expect(fakeStore.delete).toHaveBeenCalledTimes(2);
     } finally { log.mockRestore(); }
   });
 
-  it("deletes inbound objects before marking metadata expired, and retains audit identity", async () => {
+  it("tombstones inbound metadata before deleting objects, and retains audit identity", async () => {
     const id = createId("retentionin");
     created.inbound.push(id);
     await query(`INSERT INTO inbound_messages(id,provider_account_id,from_email,to_emails,subject,text_body,raw_mime_object_key,status,received_at,created_at)
@@ -285,5 +324,119 @@ describe("object-store / database handoff cleanup", () => {
     await registerObjectUpload(key); await due(key);
     await pass(true, store());
     await expect(transaction(client => completeObjectUploads(transactionContext(client), [key]))).rejects.toThrow("claim expired");
+  });
+});
+
+describe("storage deletion leases", () => {
+  it("recovers a committed claim abandoned before I/O and rejects stale failure reports", async () => {
+    const { objectCleanupRepository } = await import("@/platform/storage/object-cleanup/infrastructure/repository");
+    const { db } = await import("@/platform/database");
+    const repository = objectCleanupRepository(db());
+    const key = objectKey(); await registerObjectUpload(key); await due(key);
+    const claim = () => transaction(async client => {
+      const repo = objectCleanupRepository(client);
+      expect(await repo.claim(key)).toBe(true);
+      expect(await repo.isReferenced(key)).toBe(false);
+      return repo.startDeletion(key);
+    });
+    const first = await claim();
+    const storage = store();
+    expect((await cleanupOrphanObjects(true,100,storage)).applied).toBe(0);
+    expect(storage.delete).not.toHaveBeenCalled();
+    await query("UPDATE pending_object_deletions SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE object_key=$1", [key]);
+    const second = await claim();
+    expect(second).not.toBe(first);
+    await repository.recordFailure(key,first,"late failure");
+    expect(await repository.completeDeletion(key,first)).toBe(false);
+    expect((await query("SELECT lease_token,last_error FROM pending_object_deletions WHERE object_key=$1",[key])).rows[0]).toEqual({lease_token:second,last_error:null});
+    await query("UPDATE pending_object_deletions SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE object_key=$1", [key]);
+    expect((await cleanupOrphanObjects(true,100,storage)).applied).toBe(1);
+    expect(storage.delete).toHaveBeenCalledExactlyOnceWith(key);
+  });
+
+  it("releases the database transaction before storage and fences expired requests and key reuse", async () => {
+    const key = objectKey(); await registerObjectUpload(key); await due(key);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const storage = store();
+    vi.mocked(storage.delete).mockImplementationOnce(async () => {
+      await transaction(async client => {
+        await client.query("SELECT object_key FROM pending_object_deletions WHERE object_key=$1 FOR UPDATE NOWAIT", [key]);
+      });
+      await gate;
+    });
+    const old = cleanupOrphanObjects(true,100,storage);
+    try {
+      await vi.waitFor(() => expect(storage.delete).toHaveBeenCalledOnce());
+      await expect(registerObjectUpload(key)).rejects.toThrow("retired");
+      await expect(transaction(client => completeObjectUploads(transactionContext(client), [key]))).rejects.toThrow("claim expired");
+      await query("UPDATE pending_object_deletions SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE object_key=$1", [key]);
+      expect((await cleanupOrphanObjects(true,100,store())).applied).toBe(1);
+      release();
+      expect((await old).applied).toBe(0);
+      expect((await query("SELECT object_key FROM pending_object_deletions WHERE object_key=$1", [key])).rowCount).toBe(0);
+      await expect(registerObjectUpload(key)).rejects.toThrow("retired");
+    } finally { release(); await old; }
+  });
+});
+
+describe("change-stream retention visibility", () => {
+  it("previews the exact bounded pruning prefix and reports the same applied boundary for both streams", async () => {
+    const service = createId("retentionstream"), messageId = createId("retentionstreammsg"), inboundId = createId("retentionstreamin");
+    await query("INSERT INTO services(id,name) VALUES($1,$1)", [service]);
+    try {
+      await query(`INSERT INTO messages(id,service_id,sending_domain_id,sender_snapshot,idempotency_key,payload_hash,recipient_count,subject,text_body,message_category)
+        VALUES($1,$2,'sd_atlas','{}',$1,'hash',1,'subject','body','test')`, [messageId,service]);
+      await query(`INSERT INTO inbound_messages(id,provider_account_id,service_id,from_email,to_emails,subject,status,received_at)
+        VALUES($1,'pa_mock',$2,'sender@test.example','{recipient@test.example}','subject','ready',now())`, [inboundId,service]);
+      for (const kind of ["inbound","outbound"]) {
+        await query(`INSERT INTO ${kind}_streams(service_id,position) VALUES($1,3)`, [service]);
+        if (kind === "inbound") await query(`INSERT INTO inbound_changes(service_id,position,inbound_message_id,type,recorded_at)
+          SELECT $1,n,$2,'inbound.available',CASE WHEN n<3 THEN now()-interval '91 days' ELSE now() END FROM generate_series(1,3) n`, [service,inboundId]);
+        else await query(`INSERT INTO outbound_changes(service_id,position,id,message_id,type,recorded_at)
+          SELECT $1,n,$2||n,$2,'delivered',CASE WHEN n<3 THEN now()-interval '91 days' ELSE now() END FROM generate_series(1,3) n`, [service,messageId]);
+      }
+      const preview = await runRetention({apply:false,batchSize:1,days:{}},store());
+      for (const category of ["inboundChanges","outboundChanges"] as const) {
+        expect(preview[category]).toMatchObject({eligible:1,applied:0,streams:[{serviceId:service,fromFloor:"0",throughPosition:"1",eligible:1,applied:0}]});
+      }
+      expect((await query("SELECT floor FROM outbound_streams WHERE service_id=$1",[service])).rows[0].floor).toBe("0");
+      const applied = await runRetention({apply:true,batchSize:1,days:{}},store());
+      for (const category of ["inboundChanges","outboundChanges"] as const) {
+        expect(applied[category]).toMatchObject({eligible:1,applied:1,streams:[{serviceId:service,fromFloor:"0",throughPosition:"1",eligible:1,applied:1}]});
+      }
+      expect((await query("SELECT position FROM outbound_changes WHERE service_id=$1 ORDER BY position",[service])).rows.map(r=>r.position)).toEqual(["2","3"]);
+    } finally {
+      await query("DELETE FROM messages WHERE id=$1",[messageId]);
+      await query("DELETE FROM inbound_messages WHERE id=$1",[inboundId]);
+      await query("DELETE FROM services WHERE id=$1",[service]);
+    }
+  });
+});
+
+describe("retired object audits",()=>{
+  it("recovers a late PUT after completed deletion and a crashed uploader without starving other keys",async()=>{
+    const first=objectKey(),second=objectKey(),bytes=new Map<string,Uint8Array>();
+    const storage=store();
+    vi.mocked(storage.delete).mockImplementation(async key=>{bytes.delete(key);});
+    for(const key of [first,second]) {
+      bytes.set(key,new Uint8Array([1]));
+      await registerObjectUpload(key);await due(key);
+    }
+    expect((await cleanupOrphanObjects(true,100,storage)).applied).toBe(2);
+    expect(bytes.size).toBe(0);
+    // Both original PUTs complete after physical deletion; neither uploader runs again.
+    for(const key of [first,second]) bytes.set(key,new Uint8Array([2]));
+    await query("UPDATE retired_object_keys SET next_check_at=clock_timestamp()-interval '1 day' WHERE object_key=ANY($1::text[])",[[first,second]]);
+    const before=(await query("SELECT object_key,next_check_at FROM retired_object_keys WHERE object_key=ANY($1::text[]) ORDER BY object_key",[[first,second]])).rows;
+    expect((await cleanupOrphanObjects(false,1,storage)).eligible).toBe(1);
+    expect((await query("SELECT object_key,next_check_at FROM retired_object_keys WHERE object_key=ANY($1::text[]) ORDER BY object_key",[[first,second]])).rows).toEqual(before);
+    expect((await cleanupOrphanObjects(true,1,storage)).applied).toBe(1);
+    expect(bytes.size).toBe(1);
+    expect((await cleanupOrphanObjects(true,1,storage)).applied).toBe(1);
+    expect(bytes.size).toBe(0);
+    expect((await cleanupOrphanObjects(false,100,storage)).eligible).toBe(0);
+    expect(storage.delete).toHaveBeenCalledTimes(4);
+    for(const key of [first,second]) await expect(registerObjectUpload(key)).rejects.toThrow("retired");
   });
 });

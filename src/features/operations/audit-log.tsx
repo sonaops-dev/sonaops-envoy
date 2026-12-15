@@ -1,12 +1,12 @@
 "use client";
-import { ActionButton,CopyableValue,type Data,DataTable,date,JsonPreview,rows,StatusTag,TableCard,value } from "@/components/admin-console-shared";
+import { ActionButton,CopyableValue,type Data,DataTable,date,JsonPreview,StatusTag,TableCard,value } from "@/components/admin-console-shared";
 import styles from "@/components/admin-views.module.css";
 import { Space,Typography } from "@arco-design/web-react";
 export function Logs({ data }: { data: Data }) {
   return (
     <Space direction="vertical" size="large" className={styles.stack}>
-      <TableCard title="Failed and overdue work (latest 200)">
-        <DataTable data={rows(data.failedWork)} minWidth="900px" columns={[
+      <TableCard title="Failed and overdue work">
+        <DataTable pagination={false} searchable={false} data={(data.failedWork ?? [])} minWidth="900px" columns={[
           { title: "Work", render: (_, item) => <Space direction="vertical" size="mini"><Typography.Text code>{value(item, "event_type")}</Typography.Text><CopyableValue text={value(item, "id")} label="work ID" /></Space> },
           { title: "Resource", render: (_, item) => `${value(item, "aggregate_type")} / ${value(item, "aggregate_id")}` },
           { title: "Status", render: (_, item) => <StatusTag>{value(item, "status")}</StatusTag> },
@@ -16,8 +16,8 @@ export function Logs({ data }: { data: Data }) {
         ]} />
       </TableCard>
       <TableCard title="Audit log">
-        <DataTable
-          data={rows(data.audit)}
+        <DataTable pagination={false} searchable={false}
+          data={(data.audit ?? [])}
           minWidth="900px"
           columns={[
             { title: "Actor", render: (_, audit) => value(audit, "actor") },

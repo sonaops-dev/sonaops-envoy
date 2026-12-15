@@ -1,4 +1,5 @@
-import { pool } from "@/platform/database";
+import { eraseRetainedContent } from "@/modules/content-lifecycle/public";
+import { pool, transactionContext } from "@/platform/database";
 import type { PoolClient } from "pg";
 import type { RetentionRepository } from "../application/ports";
 import type { RetentionCategory } from "../options";
@@ -46,7 +47,23 @@ const callbackSafe = `NOT EXISTS(SELECT 1 FROM delivery_events e JOIN deliveries
     WHERE e.id=c.submission_event_id AND a.status IN ('submitting','unknown','reconciling')
       AND (a.retry_authorized_at IS NULL OR EXISTS(SELECT 1 FROM deliveries current_delivery
         WHERE current_delivery.current_attempt_id=a.id AND current_delivery.current_submission_id=a.submission_id)))`;
+const archiveSafe = `o.status='published' AND o.published_at<clock_timestamp()-$1*interval '1 day'
+  AND o.lease_token IS NULL AND o.lease_expires_at IS NULL AND CASE
+  WHEN o.event_type='submission.requested' AND o.aggregate_type='submission' THEN EXISTS(
+    SELECT 1 FROM submissions s WHERE s.id=o.aggregate_id AND s.status IN ('accepted','failed','canceled')
+    AND NOT EXISTS(SELECT 1 FROM submission_deliveries sd JOIN deliveries d ON d.id=sd.delivery_id
+      WHERE sd.submission_id=s.id AND d.lifecycle_status NOT IN ('delivered','bounced','failed','canceled'))
+    AND NOT EXISTS(SELECT 1 FROM submission_attempts a WHERE a.submission_id=s.id AND a.status IN ('submitting','unknown','reconciling')))
+  WHEN o.event_type='submission.reconcile' AND o.aggregate_type='attempt' THEN EXISTS(
+    SELECT 1 FROM submission_attempts a WHERE a.id=o.aggregate_id AND a.status IN ('accepted','failed','reconciled') AND a.reconcile_after IS NULL
+      AND NOT EXISTS(SELECT 1 FROM submission_deliveries sd JOIN deliveries d ON d.id=sd.delivery_id
+        WHERE sd.submission_id=a.submission_id AND d.lifecycle_status NOT IN ('delivered','bounced','failed','canceled')))
+  WHEN o.event_type='callback.requested' AND o.aggregate_type='callback' THEN EXISTS(
+    SELECT 1 FROM callback_deliveries c WHERE c.id=o.aggregate_id AND c.status IN ('delivered','terminated'))
+  ELSE false END`;
+
 const selections: Record<RetentionCategory, string> = {
+  outboxArchive: `SELECT o.id,o.event_type FROM outbox_events o WHERE ${archiveSafe} ORDER BY o.published_at,o.id LIMIT $2`,
   messages: `SELECT m.id FROM messages m WHERE m.content_purged_at IS NULL AND m.accepted_at<now()-$1*interval '1 day' AND ${messageSafe} ORDER BY m.accepted_at,m.id LIMIT $2`,
   outboundFiles: `SELECT f.id FROM outbound_files f WHERE f.content_purged_at IS NULL AND f.created_at<now()-$1*interval '1 day'
     AND ${fileSafe} ORDER BY f.created_at,f.id LIMIT $2`,
@@ -62,6 +79,24 @@ const selections: Record<RetentionCategory, string> = {
 
 function retentionRepository(client: PoolClient): RetentionRepository {
   return {
+    enqueueObjectDeletion(key: string) {
+      return client.query("INSERT INTO pending_object_deletions(object_key,available_at) VALUES($1,clock_timestamp()) ON CONFLICT(object_key) DO UPDATE SET available_at=EXCLUDED.available_at", [key]);
+    },
+    async archivePublishedOutbox(id, days) {
+      const event = (await client.query<{ event_type: string; aggregate_id: string }>("SELECT event_type,aggregate_id FROM outbox_events WHERE id=$1", [id])).rows[0];
+      if (!event) return false;
+      // Follow aggregate lock order before touching the queue intent. Retry/cancel operations serialize here.
+      if (event.event_type === "submission.requested") await client.query("SELECT m.id FROM messages m JOIN submissions s ON s.message_id=m.id WHERE s.id=$1 FOR SHARE OF m", [event.aggregate_id]);
+      else if (event.event_type === "submission.reconcile") await client.query("SELECT m.id FROM messages m JOIN submissions s ON s.message_id=m.id JOIN submission_attempts a ON a.submission_id=s.id WHERE a.id=$1 FOR SHARE OF m", [event.aggregate_id]);
+      else if (event.event_type === "callback.requested") await client.query("SELECT id FROM callback_deliveries WHERE id=$1 FOR SHARE", [event.aggregate_id]);
+      else return false;
+      const archived = await client.query(`WITH candidate AS (
+        SELECT o.* FROM outbox_events o WHERE o.id=$2 AND ${archiveSafe} FOR UPDATE OF o
+      ), saved AS (
+        INSERT INTO outbox_event_archive(id,original) SELECT id,to_jsonb(candidate) FROM candidate RETURNING id
+      ) DELETE FROM outbox_events WHERE id IN(SELECT id FROM saved) RETURNING id`, [days,id]);
+      return Boolean(archived.rowCount);
+    },
     lockMessage(id: string) {
       return client.query<Record<string, unknown>>("SELECT id FROM messages WHERE id=$1 FOR UPDATE", [id]);
     },
@@ -72,10 +107,12 @@ function retentionRepository(client: PoolClient): RetentionRepository {
       return client.query<Record<string, unknown>>("SELECT id FROM deliveries WHERE message_id=$1 ORDER BY id FOR UPDATE", [id]);
     },
     findPurgeableMessage(id: string) {
-      return client.query<Record<string, unknown>>(`SELECT m.id FROM messages m WHERE m.id=$1 AND m.content_purged_at IS NULL AND ${messageSafe} FOR UPDATE`, [id]);
+      return client.query<Record<string, unknown>>(`SELECT m.* FROM messages m WHERE m.id=$1 AND m.content_purged_at IS NULL AND ${messageSafe} FOR UPDATE`, [id]);
     },
-    purgeMessage(id: string) {
-      return client.query<Record<string, unknown>>(`UPDATE messages SET sensitive_content=NULL,sensitive_content_purged_at=COALESCE(sensitive_content_purged_at,clock_timestamp()),subject='',html_body=NULL,text_body='',content_purged_at=now() WHERE id=$1`, [id]);
+    async purgeMessage(id: string) {
+      const row = (await client.query("SELECT * FROM messages WHERE id=$1", [id])).rows[0];
+      await eraseRetainedContent("message", id, row.service_id, row, transactionContext(client));
+      return { rows: [], rowCount: 1 };
     },
     lockOutboundFile(id: string) {
       return client.query<Record<string, unknown>>("SELECT id FROM outbound_files WHERE id=$1 FOR UPDATE", [id]);
@@ -86,8 +123,10 @@ function retentionRepository(client: PoolClient): RetentionRepository {
       }>(`SELECT f.object_key FROM outbound_files f
       WHERE f.id=$1 AND f.content_purged_at IS NULL AND ${fileSafe}`, [id]);
     },
-    purgeFile(id: string) {
-      return client.query<Record<string, unknown>>("UPDATE outbound_files SET content_purged_at=now() WHERE id=$1", [id]);
+    async purgeFile(id: string) {
+      const row = (await client.query("SELECT * FROM outbound_files WHERE id=$1", [id])).rows[0];
+      await eraseRetainedContent("file", id, row.service_id, row, transactionContext(client));
+      return { rows: [], rowCount: 1 };
     },
     findPurgeableProviderEvent(id: string) {
       return client.query<{
@@ -105,22 +144,16 @@ function retentionRepository(client: PoolClient): RetentionRepository {
       }>(`SELECT i.raw_mime_object_key FROM inbound_messages i
       WHERE i.id=$1 AND i.content_purged_at IS NULL AND i.status IN ('ready','rejected') AND ${inboundSafe} FOR UPDATE`, [id]);
     },
-    listPurgeableInboundAttachments(id: string) {
-      return client.query<{
-        object_key: string;
-      }>("SELECT object_key FROM inbound_attachments WHERE inbound_message_id=$1 AND content_purged_at IS NULL FOR UPDATE", [id]);
-    },
-    purgeInboundAttachments(id: string) {
-      return client.query<Record<string, unknown>>("UPDATE inbound_attachments SET content_purged_at=now() WHERE inbound_message_id=$1 AND content_purged_at IS NULL", [id]);
-    },
-    purgeInbound(id: string) {
-      return client.query<Record<string, unknown>>("UPDATE inbound_messages SET subject='',sanitized_html=NULL,text_body=NULL,raw_mime_object_key=NULL,content_purged_at=now() WHERE id=$1", [id]);
+    async purgeInbound(id: string) {
+      const row = (await client.query("SELECT * FROM inbound_messages WHERE id=$1", [id])).rows[0];
+      await eraseRetainedContent("inbound", id, row.service_id, row, transactionContext(client));
+      return { rows: [], rowCount: 1 };
     },
     findPurgeableCallback(id: string) {
       return client.query<Record<string, unknown>>(`SELECT c.id FROM callback_deliveries c WHERE c.id=$1 AND c.payload_purged_at IS NULL AND c.status IN ('delivered','terminated') AND ${callbackSafe} FOR UPDATE`, [id]);
     },
     purgeCallback(id: string) {
-      return client.query<Record<string, unknown>>("UPDATE callback_deliveries SET payload='{}',payload_purged_at=now() WHERE id=$1", [id]);
+      return client.query<Record<string, unknown>>("UPDATE callback_deliveries SET payload='{}',last_error=NULL,payload_purged_at=now() WHERE id=$1", [id]);
     },
     deleteRequestLog(id: string) {
       return client.query<Record<string, unknown>>("DELETE FROM request_logs WHERE id=$1", [id]);
@@ -139,17 +172,23 @@ function retentionRepository(client: PoolClient): RetentionRepository {
       const streams = kind === "outbound" ? "outbound_streams" : "inbound_streams";
       return client.query<Record<string, unknown>>(`SELECT service_id FROM ${streams} WHERE service_id=$1 FOR UPDATE`, [serviceId]);
     },
-    pruneStream(serviceId: string, limit: number, kind: "inbound" | "outbound") {
+    async planStreamPruning(serviceId, limit, kind) {
       const streams = kind === "outbound" ? "outbound_streams" : "inbound_streams",
         changes = kind === "outbound" ? "outbound_changes" : "inbound_changes";
-      return client.query<Record<string, unknown>>(`WITH prefix AS (
-              SELECT position FROM ${changes} WHERE service_id=$1
-                AND position<COALESCE((SELECT min(position) FROM ${changes} WHERE service_id=$1 AND recorded_at>=clock_timestamp()-interval '90 days'),9223372036854775807)
-              ORDER BY position LIMIT $2
-            ), boundary AS (
-              SELECT COALESCE(max(position),(SELECT floor FROM ${streams} WHERE service_id=$1)) AS floor FROM prefix
-            ), removed AS (DELETE FROM ${changes} WHERE service_id=$1 AND position<=(SELECT floor FROM boundary) RETURNING position)
-            UPDATE ${streams} SET floor=GREATEST(floor,(SELECT floor FROM boundary)) WHERE service_id=$1`, [serviceId, limit]);
+      const row = (await client.query<{ floor: string; through: string; count: number }>(`WITH prefix AS (
+        SELECT position FROM ${changes} WHERE service_id=$1
+          AND position<COALESCE((SELECT min(position) FROM ${changes} WHERE service_id=$1 AND recorded_at>=clock_timestamp()-interval '90 days'),9223372036854775807)
+        ORDER BY position LIMIT $2
+      ) SELECT s.floor::text,COALESCE((SELECT max(position) FROM prefix),s.floor)::text AS through,
+        (SELECT count(*)::int FROM prefix) AS count FROM ${streams} s WHERE service_id=$1`, [serviceId, limit])).rows[0];
+      return row;
+    },
+    pruneStream(serviceId, through, kind) {
+      const streams = kind === "outbound" ? "outbound_streams" : "inbound_streams",
+        changes = kind === "outbound" ? "outbound_changes" : "inbound_changes";
+      return client.query(`WITH removed AS (
+        DELETE FROM ${changes} WHERE service_id=$1 AND position<=$2 RETURNING position
+      ) UPDATE ${streams} SET floor=GREATEST(floor,$2) WHERE service_id=$1`, [serviceId, through]);
     },
     selectCandidates(category, days, limit) {
       return client.query<{

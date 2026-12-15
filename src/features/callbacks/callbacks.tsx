@@ -1,4 +1,5 @@
 "use client";
+import { callbackSubscriptionTypes } from "@/contracts/callbacks";
 
 import styles from "@/components/admin-views.module.css";
 
@@ -9,14 +10,14 @@ import { useRouter } from "next/navigation";
 
 import { useEffect,useState } from "react";
 
-import { ActionButton,ActionForm,CopyableValue,type Data,DataTable,Field,Notice,Prerequisite,type Row,Secret,StatusTag,TableCard,date,record,rows,useAction,value } from "@/components/admin-console-shared";
+import { ActionButton,ActionForm,CopyableValue,type Data,DataTable,Field,Notice,Prerequisite,type Row,Secret,StatusTag,TableCard,date,record,useAction,value } from "@/components/admin-console-shared";
 import { ResourceDetail } from "@/components/admin-resource-detail";
 
 export function Callbacks({ data }: { data: Data }) {
   const action = useAction();
-  const services = rows(data.services).filter(service => service.status === "active");
-  const callbacks = rows(data.callbacks);
-  const deliveries = rows(data.callbackDeliveries);
+  const services = (data.services ?? []).filter(service => service.status === "active");
+  const callbacks = (data.callbacks ?? []);
+  const deliveries = (data.callbackDeliveries ?? []);
   const [selectedDeliveryId, setSelectedDeliveryId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Row | null>(null);
   if (!services.length) {
@@ -62,8 +63,8 @@ export function Callbacks({ data }: { data: Data }) {
         />
       </TableCard>
       <Notice notice={action.notice} />
-      <TableCard title="Callback delivery history (latest 200)">
-        <DataTable data={deliveries} minWidth="1080px" columns={[
+      <TableCard title="Callback delivery history">
+        <DataTable pagination={false} searchable={false} data={deliveries} minWidth="1080px" columns={[
           { title: "Event / delivery", width: 260, render: (_, item) => <Space direction="vertical" size="mini"><Button type="text" size="small" onClick={() => setSelectedDeliveryId(value(item, "id"))}>{value(item, "event_type")}</Button><Typography.Text type="secondary" ellipsis={{ showTooltip: true }}>{value(item, "id")}</Typography.Text></Space> },
           { title: "Endpoint", render: (_, item) => value(item, "endpoint") },
           { title: "Status", render: (_, item) => <StatusTag>{value(item, "status")}</StatusTag> },
@@ -157,7 +158,7 @@ function EditCallback({ callback, onClose }: { callback: Row; onClose: () => voi
         <Typography.Text bold>Subscriptions</Typography.Text>
         <Typography.Text type="secondary">{value(callback, "url")}</Typography.Text>
         <ActionForm fieldErrors={action.fields} form={form} layout="vertical">
-          <Field label="Events" required><Checkbox.Group className={styles.eventChoices} value={events} onChange={next => setEvents(next.map(String))} options={["email.accepted", "email.delivered", "email.bounced", "email.failed", "email.suppressed", "inbound.received", "service.permissions_changed"]} /></Field>
+          <Field label="Events" required><Checkbox.Group className={styles.eventChoices} value={events} onChange={next => setEvents(next.map(String))} options={[...callbackSubscriptionTypes]} /></Field>
         </ActionForm>
         <Button size="small" loading={action.pending} disabled={!events.length} onClick={async () => {
           await form.validate();

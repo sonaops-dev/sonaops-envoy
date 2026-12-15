@@ -23,7 +23,7 @@ export function webhookRepository(client: PoolClient): WebhookRepository {
     async existingId(accountId, eventId) {
       return (await client.query<{
         id: string
-      }>("SELECT id FROM raw_provider_events WHERE provider_account_id=$1 AND provider_event_id=$2", [accountId, eventId])).rows[0].id;
+      }>("SELECT id FROM raw_provider_events WHERE provider_account_id=$1 AND provider_event_id=$2", [accountId, eventId])).rows[0]?.id ?? null;
     },
     completeUploads: keys => completeObjectUploads(transactionContext(client), keys),
     async enqueue(id, outboxId) {

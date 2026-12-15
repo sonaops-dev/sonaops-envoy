@@ -30,5 +30,49 @@
   {
     "file": "008_unified_mail_reader_cache.sql",
     "sha256": "d7339f64c0c63be3e7e7a22fb4718586851292d3d1961319adac31a574e9333c"
+  },
+  {
+    "file": "009_complete_content_erasure.sql",
+    "sha256": "a39fa21e2e93cda780d1115ab6c4fa0d0a8e3ae9cba00beceeaca63da3c748e6"
+  },
+  {
+    "file": "010_submission_execution_time.sql",
+    "sha256": "f707de6900496255a444942ca85e017e41bb6d73e8f93fa2bf387bc3eabbd939"
+  },
+  {
+    "file": "011_canonical_event_diagnostics.sql",
+    "sha256": "fa8f96e22ecfad3d79c52e47b5f6a41e23b9a11944d6e699dc878e396523912e"
+  },
+  {
+    "file": "012_outbox_publication_leases.sql",
+    "sha256": "ab865620512739e9c06df6bf6c724527889facb587b0d769b1c7ddec8dfc5201"
+  },
+  {
+    "file": "013_worker_execution_groups.sql",
+    "sha256": "6e9b34f03b1de1fc2869a443eba0ca11186731bd0c77bc4ecf718349f7221788"
+  },
+  {
+    "file": "014_admin_session_revocation.sql",
+    "sha256": "bdd0da570818e12572bbcd54fff7d4271f85a3591ba39dda40deb7f5e8840422"
+  },
+  {
+    "file": "015_object_deletion_leases.sql",
+    "sha256": "9bcc3262bf179fbd2c39a84956678a888d4ece1c29cf1fae195e0d94c54d0a52"
+  },
+  {
+    "file": "016_retired_object_audits.sql",
+    "sha256": "27a29db3e7bceec29cefbef93aa017efae4fba518606b54d9a07bee8b8a84836"
+  },
+  {
+    "file": "017_monotonic_work_generations.sql",
+    "sha256": "767eb8b3ecd374c7858497acbceff28843cd049000bded8e436e1f36bcef1280"
+  },
+  {
+    "file": "018_published_outbox_archive.sql",
+    "sha256": "5788e6ff382a71587e0645e7bfaac696494aae5008708ed8e3084fd0dc256bec"
+  },
+  {
+    "file": "019_provider_usage_counters.sql",
+    "sha256": "5c7462e73d9c3c184f59cbb46fad15f8556040216ced65e3b06e677dcdeb1080"
   }
 ]

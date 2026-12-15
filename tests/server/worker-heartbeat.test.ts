@@ -18,3 +18,13 @@ describe("worker heartbeat", () => {
     expect(await workerHeartbeatAlive()).toBe(true);
   });
 });
+
+it("requires live coverage of every execution group", async () => {
+  const { workerGroupsAlive } = await import("@/platform/runtime-store");
+  await writeWorkerHeartbeat(workerId, ["delivery"]);
+  expect(await workerGroupsAlive(["delivery"])).toBe(true);
+  expect(await workerGroupsAlive(["maintenance"])).toBe(false);
+  await writeWorkerHeartbeat(workerId, ["maintenance"]);
+  expect(await workerGroupsAlive(["delivery"])).toBe(false);
+  expect(await workerGroupsAlive(["maintenance"])).toBe(true);
+});

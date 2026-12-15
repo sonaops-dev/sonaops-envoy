@@ -363,18 +363,12 @@ export const sesModule: ProviderModule = {
           contentId: a.cid
         })),
         authorDate: declaredAuthorDate(parsed),
-        receivedAt: new Date()
       };
-    }
-  },
-  reconciliation: {
-    async reconcile() {
-      return "unknown";
     }
   },
   health: {
     async check(context) {
-      const result = await ses(context).send(new GetAccountCommand({}));
+      const result = await ses(context).send(new GetAccountCommand({}), { abortSignal: AbortSignal.timeout(10_000) });
       return {
         healthy: result.ProductionAccessEnabled !== undefined,
         details: { productionAccess: result.ProductionAccessEnabled, sendingEnabled: result.SendingEnabled }

@@ -1,3 +1,4 @@
+import { retryDelaySeconds } from "@/platform/retry";
 import { smtpFacts, submissionReason } from "@/integrations/providers/diagnostic-facts";
 import { diagnostic, type Diagnostic } from "@/modules/outbound/domain/diagnostics";
 import { createId } from "@/platform/ids";
@@ -20,6 +21,7 @@ export function createRoutingService(dependencies: OutboundDependencies) {
     const daily = configuredLimit(account.quota, "dailyLimit");
     if (monthly === null || daily === null)
       return false;
+    if (monthly === undefined && daily === undefined) return true;
     const usage = (await client.routing.readAccountUsage({ providerAccountId: candidate.provider_account_id })).rows[0];
     return (monthly === undefined || Number(usage.monthly) + recipients <= monthly) && (daily === undefined || Number(usage.daily) + recipients <= daily);
   }
@@ -63,7 +65,7 @@ export function createRoutingService(dependencies: OutboundDependencies) {
     await client.routing.setRoutingResult({ id: submission.id, status: retry ? "deferred" : "failed" });
     await emit(client, submission.id, retry ? "deferred" : "failed", `submission:${submission.id}:route:${count}`, error);
     if (retry)
-      await enqueue(client, submission.id, 60);
+      await enqueue(client, submission.id, retryDelaySeconds(60, 60));
   }
 
   async function prepareSubmission(submissionId: string): Promise<DeliverySubmission | {
@@ -92,6 +94,7 @@ export function createRoutingService(dependencies: OutboundDependencies) {
         return { reconcileAttemptId: latest.id };
       if (!["queued", "deferred"].includes(submission.status))
         return null;
+      if (!submission.ready) return null;
       const all = await recipients(client, submissionId);
       const active = all.filter(row => row.current_submission_id === submissionId && ["queued", "deferred"].includes(row.lifecycle_status) && row.current_attempt_id === (latest?.id ?? null));
       if (!active.length) {
@@ -295,7 +298,7 @@ export function createRoutingService(dependencies: OutboundDependencies) {
         retryable = false;
       }
       const retry = !expired && row.is_current && retryable && row.attempt_number < 5;
-      const delay = Math.min(300, 5 * 2 ** (row.attempt_number - 1));
+      const delay = retryDelaySeconds(5 * 2 ** (row.attempt_number - 1), 300);
       const facts = smtpFacts([failure.smtpStatus]);
       const error = diagnostic(failure.code, failure.stage ?? "SUBMISSION", {
         evidence: facts.evidence,
@@ -319,11 +322,21 @@ export function createRoutingService(dependencies: OutboundDependencies) {
     return (await dependencies.repositories.routing.claimReconciliation({ attemptId: attemptId })).rows[0] ?? null;
   }
 
-  async function markReconciled(attemptId: string, outcome: "accepted" | "not_accepted" | "unknown") {
+  async function markReconciled(attemptId: string, outcome: "accepted" | "not_accepted" | "unknown" | "unavailable") {
     await dependencies.unitOfWork.run(async (client) => {
       const row = await lockAttempt(client, attemptId);
       if (!row || !["unknown", "reconciling"].includes(row.status))
         return;
+      if (outcome === "unavailable") {
+        await client.routing.recordUncertainReconciliation({ attemptId, status: "unknown", exhausted: true });
+        const error = diagnostic("SUBMISSION_OUTCOME_UNKNOWN", "RECONCILIATION");
+        await emit(client, row.submission_id, "unknown", `attempt:${attemptId}:reconciliation_unavailable`, error, row);
+        for (const delivery of await recipients(client, row.submission_id)) {
+          if (delivery.current_attempt_id === attemptId)
+            await client.events.recordRetryDisposition({ deliveryId: delivery.id, retry: { owner: "UNKNOWN", action: "MANUAL_REVIEW", nextAttemptAt: null } });
+        }
+        return;
+      }
       if (outcome === "unknown") {
         const exhausted = row.reconciliation_count >= 12;
         await client.routing.recordUncertainReconciliation({
@@ -336,7 +349,7 @@ export function createRoutingService(dependencies: OutboundDependencies) {
           await client.routing.recordReconciliationExhaustion({ attemptId: attemptId, error: error });
           await emit(client, row.submission_id, "unknown", `attempt:${attemptId}:reconciliation_exhausted`, error, row);
         } else if (row.is_current)
-          await enqueueReconciliation(client, attemptId, 300);
+          await enqueueReconciliation(client, attemptId, retryDelaySeconds(300, 300));
         return;
       }
       const expired = Boolean(row.send_before && row.send_before.getTime() <= Date.now());

@@ -1,16 +1,18 @@
+import { browseAdmin } from "@/platform/database/admin-browse";
+import type { AdminBrowse } from "@/lib/admin-browse";
 import type { AuditEntryDto, FailedWorkDto } from '@/modules/admin/contracts';
 import { query } from '@/platform/database';
 import { listEmails } from '@/modules/outbound/public';
 import { workerHeartbeatAlive } from '@/platform/runtime-store';
 
 export const reportingReads = {
-  failedWork: () => query<FailedWorkDto>("SELECT id,aggregate_type,aggregate_id,event_type,status,attempt_count,available_at,created_at FROM outbox_events WHERE status='failed' OR (status='pending' AND available_at<now()-interval '1 minute') ORDER BY available_at LIMIT 200"),
-  audit: () => query<AuditEntryDto>("SELECT id,actor,action,resource_type,resource_id,details,created_at FROM audit_logs ORDER BY created_at DESC LIMIT 300")
+  failedWork: (options?: AdminBrowse) => browseAdmin<FailedWorkDto>(`SELECT id,aggregate_type,aggregate_id,event_type,status,attempt_count,available_at,created_at FROM outbox_events WHERE status='failed' OR (status='pending' AND available_at<now()-interval '1 minute') `, { id: 'id', time: 'created_at', search: ['id','aggregate_id','event_type','aggregate_type'], status: 'status' }, options),
+  audit: (options?: AdminBrowse) => browseAdmin<AuditEntryDto>(`SELECT id,actor,action,resource_type,resource_id,details,created_at FROM audit_logs `, { id: 'id', time: 'created_at', search: ['id::text','actor','action','resource_id','resource_type'], status: 'action' }, options)
 };
 
 export async function dashboardData() {
   const [counts, recent, trend, health, chains, workerAlive] = await Promise.all([
-    query<{ accepted: string; delivered: string; bounced: string; failed: string; pending: string }>(`SELECT count(DISTINCT m.id) AS accepted,
+    query<{ accepted: string; delivered: string; bounced: string; failed: string; pending: string; recipients: string }>(`SELECT count(DISTINCT m.id) AS accepted,count(*) AS recipients,
       count(*) FILTER(WHERE d.lifecycle_status='delivered') AS delivered,
       count(*) FILTER(WHERE d.lifecycle_status='bounced') AS bounced,
       count(*) FILTER(WHERE d.lifecycle_status='failed' AND d.compliance_status<>'suppressed') AS failed,
@@ -19,7 +21,7 @@ export async function dashboardData() {
     listEmails(5),
     query<{ day: string; sent: string; delivered: string }>(`WITH days AS (SELECT generate_series((now() AT TIME ZONE 'UTC')::date - 6,(now() AT TIME ZONE 'UTC')::date,interval '1 day')::date AS day)
       SELECT days.day::text,count(d.id) AS sent,count(d.id) FILTER(WHERE d.lifecycle_status='delivered') AS delivered
-      FROM days LEFT JOIN deliveries d ON (d.queued_at AT TIME ZONE 'UTC')::date=days.day GROUP BY days.day ORDER BY days.day`),
+      FROM days LEFT JOIN deliveries d ON d.queued_at >= (days.day::timestamp AT TIME ZONE 'UTC') AND d.queued_at < ((days.day+1)::timestamp AT TIME ZONE 'UTC') GROUP BY days.day ORDER BY days.day`),
     query<{
       outbox: string;
       outbox_failed: string;
@@ -70,6 +72,8 @@ export async function dashboardData() {
       windowStart: trend.rows[0] ? `${trend.rows[0].day}T00:00:00.000Z` : new Date().toISOString(),
       windowEnd: new Date().toISOString(),
       accepted: Number(c.accepted),
+      recipients: Number(c.recipients),
+      completedRecipients: completed,
       delivered: Number(c.delivered),
       bounced: Number(c.bounced),
       pending: Number(c.pending),

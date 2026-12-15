@@ -1,8 +1,9 @@
 import { type AcceptedMessage, type CreateMessageInput, createMessageSchema } from "@/lib/contracts";
 import { encodeCursor } from "@/lib/pagination";
+import { callbackEvent } from "@/contracts/callbacks";
 import { diagnostic } from "@/modules/outbound/domain/diagnostics";
 import { createId } from "@/platform/ids";
-import type { ServiceIdentity } from "@/server/auth";
+import type { ServiceIdentity } from "@/modules/identity/contracts";
 import { createHash } from "node:crypto";
 import type { MessageContent, RetryOptions } from "../contracts";
 import { assertSendDeadline, DEADLINE_CODE, DEADLINE_MESSAGE } from "../domain/deadline";
@@ -119,6 +120,9 @@ export function createMessageService(dependencies: Omit<OutboundDependencies, "m
       if (existing) {
         if (existing.payload_hash !== payloadHash)
           throw new IdempotencyConflictError();
+        if (args.requestId) await client.message.recordAcceptedRequest({
+          requestId: args.requestId, serviceId: args.identity.serviceId, messageId: existing.id
+        });
         return { duplicate: true, message: receipt(existing) };
       }
       const now = Date.now();
@@ -162,14 +166,11 @@ export function createMessageService(dependencies: Omit<OutboundDependencies, "m
         content_policy: input.contentPolicy,
         send_before: input.sendBefore ? new Date(input.sendBefore) : null,
       };
-      const recipients = [];
-      for (const role of ["to", "cc", "bcc"] as const)
-        for (const address of input[role])
-          recipients.push({
-            ...address,
-            role,
-            blocked: await suppression(client, args.identity.serviceId, address.email, input.metadata?.listId)
-          });
+      const addresses = (["to", "cc", "bcc"] as const).flatMap(role => input[role].map(address => ({ ...address, role })));
+      const blocked = new Map((await client.message.findRecipientSuppressions({
+        emails: addresses.map(address => address.email), serviceId: args.identity.serviceId, listId: input.metadata?.listId ?? null
+      })).rows.map(row => [row.email, row]));
+      const recipients = addresses.map(address => ({ ...address, blocked: blocked.get(address.email.toLowerCase()) ?? null }));
       const allowed = recipients.filter(item => !item.blocked);
       if (allowed.length)
         await assertRoutable(client, content, allowed);
@@ -184,29 +185,26 @@ export function createMessageService(dependencies: Omit<OutboundDependencies, "m
         requestId: args.requestId ?? null, idempotencyKey: args.idempotencyKey, payloadHash,
         referenceId: input.referenceId ?? null, keyVersion: hashed.keyVersion
       })).rows[0];
-      const deliveryIds: string[] = [];
-      for (const recipient of recipients) {
-        const deliveryId = createId("dlv");
-        await client.message.insertDelivery({
-          deliveryId: deliveryId,
-          messageId: id,
-          email: recipient.email,
+      const initial = recipients.map(recipient => {
+        const deliveryId = createId("dlv"), eventId = createId("dev");
+        return {
+          deliveryId, eventId, callbackId: createId("cbx"), outboxId: createId("out"), email: recipient.email,
           recipientName: input.contentPolicy === "sensitive" ? null : recipient.name ?? null,
-          role: recipient.role
-        });
-        if (!recipient.blocked)
-          deliveryIds.push(deliveryId);
-        await applyDeliveryEvent(client, deliveryId, {
-          id: deliveryId, type: recipient.blocked ? "suppressed" : "queued", occurredAt: accepted.accepted_at,
-          metadata: recipient.blocked ? {
-            diagnostic: diagnostic("RECIPIENT_SUPPRESSED", "POLICY", {
-              reasonCode: "RECIPIENT_SUPPRESSED",
-              evidence: suppressionEvidence(recipient.blocked)
-            })
-          } : {},
-        }, `message:${id}:${deliveryId}:accepted`);
-      }
-      await createSubmission(client, id, deliveryIds);
+          role: recipient.role,
+          diagnostic: recipient.blocked ? diagnostic("RECIPIENT_SUPPRESSED", "POLICY", {
+            reasonCode: "RECIPIENT_SUPPRESSED", evidence: suppressionEvidence(recipient.blocked)
+          }) : null,
+          callbackPayload: callbackEvent({
+            id: eventId, apiVersion: "v1", type: recipient.blocked ? "email.suppressed" : "email.queued", scope: "recipient", occurredAt: accepted.accepted_at.toISOString(),
+            data: { messageId: id, deliveryId }
+          })
+        };
+      });
+      await client.message.initializeRecipients({ messageId: id, serviceId: args.identity.serviceId, acceptedAt: accepted.accepted_at, recipients: initial });
+      await createSubmission(client, id, initial.filter(recipient => !recipient.diagnostic).map(recipient => recipient.deliveryId));
+      if (args.requestId) await client.message.recordAcceptedRequest({
+        requestId: args.requestId, serviceId: args.identity.serviceId, messageId: id
+      });
       return {
         duplicate: false,
         message: receipt({

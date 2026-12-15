@@ -35,6 +35,8 @@ sudo docker version
 sudo docker compose version
 ```
 
+For the coordinated V1 upgrade and the newly tracked Compose file, follow [RELEASE_V1.md](RELEASE_V1.md).
+
 ## 1. Check Out the Repository
 
 ```bash
@@ -44,76 +46,21 @@ cd /data/envoy
 
 ## 2. Create Server Configuration
 
-Run these commands once for a new installation:
+For a new installation, create the single production configuration file.
 
 ```bash
-cp docker-compose.example.yml docker-compose.yml &&
 cp .env.example .env.production &&
 chmod 600 .env.production
 ```
 
-The repository maintains one environment reference, `.env.example`. Development uses `.env.local`; Docker production
-uses `.env.production` through Compose's `env_file` setting.
+Use the tracked docker-compose.yml directly. Web, Worker and migrations read .env.production.
+Set one DATABASE_URL for Web, Worker and migrations. The account must own or be permitted to upgrade the existing schema.
+Set the public HTTPS origin, administrator credentials, session secret, KEK/key ring and S3/R2 settings.
+Use OBJECT_STORAGE_DRIVER=s3. Never regenerate existing encryption keys or change the object prefix
+during an upgrade.
 
-Both `docker-compose.yml` and `.env.production` are ignored by Git. Keep server-specific changes in those files and
-review changes to the committed examples when upgrading. Do not overwrite existing server configuration with the copy
-commands above during an update. Environment files are also excluded from the Docker build context.
-
-Edit the production environment:
-
-```bash
-vi .env.production
-```
-
-The example defaults to local development. Configure these values before starting production:
-
-The production image rejects `local` or an unknown object storage driver before starting any Compose service.
-Web and Worker must use the same S3 bucket, region, endpoint, prefix and credentials. A writable directory inside
-the Web container does not make uploaded files available to Worker, and a container restart can remove them.
-
-| Setting | Production configuration |
-| --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string reachable from the containers; use the TLS settings required by your database provider |
-| `ENVOY_KEK_BASE64` | A base64-encoded key that decodes to exactly 32 bytes |
-| `ENVOY_KEK_VERSION` | A stable identifier for the current encryption key, such as `kek-1` |
-| `ENVOY_ADMIN_EMAIL` | Administrator login email |
-| `ENVOY_ADMIN_PASSWORD` | A strong administrator password |
-| `ENVOY_SESSION_SECRET` | A randomly generated session signing secret |
-| `OBJECT_STORAGE_DRIVER` | Set to `s3`; the `local` driver is for development |
-| `OBJECT_STORAGE_BUCKET` | Production storage bucket |
-| `OBJECT_STORAGE_REGION` | Storage region; use `auto` for R2 |
-| `OBJECT_STORAGE_ENDPOINT` | Account-specific endpoint for R2 or another S3-compatible service |
-| `OBJECT_STORE_ACCESS_KEY_ID` | Object storage access key |
-| `OBJECT_STORE_SECRET_ACCESS_KEY` | Object storage secret key |
-| `CLAMAV_HOST` / `CLAMAV_PORT` | Scanner address reachable from the worker; the default port is `3310` |
-
-Uncomment the storage and scanner settings you need, and replace every active `replace_with_*` value. Leave `CLAMAV_HOST` unset on both Web and Worker when malware scanning is not enabled; setting it on both requires clean scanner results.
-Inside a container, `localhost` refers to that container. Use addresses reachable from the application containers for
-PostgreSQL and ClamAV.
-
-Generate the KEK and session secret separately, then copy each result into its corresponding setting:
-
-```bash
-# ENVOY_KEK_BASE64
-openssl rand -base64 32
-
-# ENVOY_SESSION_SECRET
-openssl rand -hex 32
-```
-
-Back up the KEK separately from the database. Preserve its value and version across deployments; losing it makes
-existing encrypted credentials unreadable. Keep prior keys in `ENVOY_KEK_KEYRING_JSON` when rotating versioned keys.
-
-For R2, use `OBJECT_STORAGE_REGION=auto` and an endpoint in the form
-`https://ACCOUNT_ID.r2.cloudflarestorage.com`. Use bucket-default encryption and leave
-`OBJECT_STORE_SERVER_SIDE_ENCRYPTION` unset. R2 credentials use the `OBJECT_STORE_*` settings independently of AWS
-runtime credentials used by SES.
-When a custom S3 endpoint is configured, both `OBJECT_STORE_ACCESS_KEY_ID` and
-`OBJECT_STORE_SECRET_ACCESS_KEY` are required; the process does not fall back to AWS credentials for that endpoint.
-For AWS S3 without a custom endpoint, the default AWS credential chain may be used.
-
-The Docker image sets `NODE_ENV=production`; it does not need to be added to the environment file. Server processes
-use UTC by default. Keep `PORT=6178` unless you also update the Compose port mapping and health check.
+For an existing deployment, keep .env.production and add the newly required fields deliberately.
+The file is Git-ignored and excluded from the image. Local development uses .env.local from the same template.
 
 ## 3. Build and Start
 
@@ -140,9 +87,7 @@ initializes BullMQ through its official API. Each applied file has a SHA-256 rec
 One transaction-scoped advisory lock serializes upgrades; full catalog comparison detects schema/comment drift before
 and after SQL execution. Failed SQL rolls the application upgrade back without clearing business data.
 
-This fresh-project `001_initial.sql` includes the complete application schema and outbound change stream. Initialize a
-new database for this version; a nonempty application schema without a migration journal is rejected. Future upgrades
-append ordered SQL versions and preserve matching journaled data. Unknown structures or changed applied checksums are rejected.
+Ordered migrations initialize an empty database or upgrade a matching journaled installation while preserving business data. Unknown unjournaled schemas or changed applied checksums are rejected. Do not replace the production database during API consolidation.
 
 Maintain typed schema and English comments, add the next migration and checksum, then run `pnpm db:generate` to
 update `db/schema.sql` and `pnpm db:check`. Generation checks every table/column and never rewrites migration files.
@@ -185,7 +130,7 @@ Provider API keys and webhook secrets belong in the operations console, where th
 Before updating, back up PostgreSQL, including its `bullmq` schema, and preserve the production environment, KEKs,
 and required object storage data. Review configuration changes, ordered migrations and their checksums. Stop and drain
 writers before a migration requiring table locks. Apply the migration task successfully before starting the matching
-Web and Worker processes. This reset V1 requires a newly initialized database; future ordered upgrades operate on journaled databases.
+Web and Worker processes. The unified V1 release upgrades journaled production data in place. Coordinate the downstream cutover using [callback reconciliation](CALLBACK_CUTOVER.md).
 
 Pull the source without overwriting the server's configuration files:
 
@@ -239,7 +184,7 @@ sudo docker compose stop web worker
 sudo docker compose down
 ```
 
-After changing `.env.production`, recreate the application containers to load the new values:
+After changing the production environment file, recreate the application containers to load the new values:
 
 ```bash
 sudo docker compose config --quiet &&

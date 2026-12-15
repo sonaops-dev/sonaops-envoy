@@ -256,8 +256,6 @@ export type CanonicalInboundMessage = {
   }>;
   /** Untrusted author-declared Date header; never used for ownership, cursors or retention. */
   authorDate?: Date | null;
-  /** Legacy adapter hint, ignored by core; ingress time comes from the persisted receipt. */
-  receivedAt: Date;
 };
 
 export interface SenderPort {
@@ -307,6 +305,7 @@ export interface SuppressionPort {
 }
 
 export interface ReconciliationPort {
+  lookup: "external_message_id" | "fingerprint";
   reconcile(externalMessageId: string | null, fingerprint: string, context: ProviderSendContext): Promise<"accepted" | "not_accepted" | "unknown">;
 }
 

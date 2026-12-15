@@ -6,6 +6,8 @@
 `cd`、Git、源码检查脚本以及整段 `&&` 命令链前都不要加 `sudo`；`cd` 是 Shell 内置命令，`sudo cd` 会报错。
 如果当前用户已具有 Docker 权限，可以只省略 Docker 命令前的 `sudo`。
 
+现有部署升级与 Compose 文件纳入版本管理的步骤见 [RELEASE_V1.md](RELEASE_V1.md)。
+
 ## 1. 环境要求
 
 服务器需要安装：
@@ -42,43 +44,19 @@ sh scripts/check-deployment-source.sh
 
 ## 3. 配置环境变量
 
-以下复制命令仅用于首次安装；已有部署应编辑现有配置，不要重新复制示例覆盖服务器配置和密钥。
+新安装只需创建一个生产环境配置文件。
 
 ```bash
-cp docker-compose.example.yml docker-compose.yml &&
 cp .env.example .env.production &&
-chmod 600 .env.production &&
-vi .env.production
+chmod 600 .env.production
 ```
 
-`docker-compose.yml` 是服务器自行维护的配置，已被 Git 忽略；后续更新源码不会覆盖它。
+直接使用仓库中的 docker-compose.yml。Web、Worker 和迁移容器统一读取 .env.production。
+Web、Worker 和迁移共用一个 DATABASE_URL。该账号需具有升级已有结构的权限。还需填写公开 HTTPS 域名、管理员登录信息、Session Secret、
+KEK 密钥环和 S3/R2 存储配置，并设置 OBJECT_STORAGE_DRIVER=s3。
 
-项目只维护 `.env.example` 一份配置示例：本地复制为 `.env.local`，生产复制为 `.env.production`。
-示例默认使用本地开发配置；生产需要修改数据库地址，并启用下方的对象存储配置。
-`NODE_ENV=production` 由 Docker 镜像设置，无需在环境文件中重复配置。
-
-将所有已启用配置中的 `replace_with_*` 替换为真实值，重点确认：
-
-- `PORT=6178`
-- `DATABASE_URL` 指向 PostgreSQL 14+，使用直连或会话连接池；不能用事务连接池承载 LISTEN
-- `ENVOY_KEK_BASE64`、管理员密码和 `ENVOY_SESSION_SECRET` 已替换
-- 如使用反向代理并需要 Provider IP 白名单，只有在代理会覆盖外部传入的 `X-Forwarded-*` 头、且 Envoy 端口不直接暴露给不受信任客户端时，才设置 `ENVOY_TRUST_PROXY=true`
-- 对业务服务的出站回调默认只允许公网 HTTPS 地址；仅当需要调用受信任内网服务时设置 `ENVOY_ALLOW_PRIVATE_CALLBACKS=true`，此时仅内网出站回调可使用 HTTP
-- R2 Endpoint、存储桶和独立的 `OBJECT_STORE_ACCESS_KEY_ID` / `OBJECT_STORE_SECRET_ACCESS_KEY` 正确；AWS 默认凭据链保留给 SES，不与 R2 共用
-- `OBJECT_STORAGE_PREFIX=envoy`
-- 将 `OBJECT_STORAGE_DRIVER=local` 改为 `s3`，取消对象存储配置的注释；R2 使用 `OBJECT_STORAGE_REGION=auto`
-- 生产镜像在启动 Web、Worker 或迁移任务前拒绝 `local`、未知驱动或缺少存储桶/区域；Web 和 Worker 必须使用同一 S3 桶、区域、端点、前缀和凭据。只修复 Web 容器内 `/app/var` 的写权限无法让 Worker 读取该容器的文件，容器重建也可能丢失这些文件
-- 自定义 S3 端点（包括 R2）必须显式提供成对的独立 `OBJECT_STORE_*` 凭据，不回退使用 SES 的 AWS 凭据链；无自定义端点的 AWS S3 可使用默认 AWS 凭据链
-- 附件扫描由 `CLAMAV_HOST` 自动决定：Web 和 Worker 都配置扫描器主机时必须取得 `clean` 结果；都不配置时仅校验存储文件的大小和 SHA-256，结果标记为 `verified`，不代表已扫描。两端配置必须一致；业务无需配置扫描主机、端口或超时。详见 [附件安全合同及接入清单](ATTACHMENT-SAFETY.md)
-
-生成 KEK 和 Session Secret：
-
-```bash
-openssl rand -base64 32
-openssl rand -hex 32
-```
-
-`.env.production` 已被 Git 忽略，不会进入 Docker 镜像。
+已有服务器保留原 .env.production 并按需补充新配置项，保留已有加密密钥、对象前缀和数据库。
+该文件继续被 Git 忽略并排除在镜像之外。本地开发从同一模板创建 .env.local。
 
 ## 4. 构建并启动
 
@@ -94,7 +72,7 @@ sudo docker compose up -d --no-deps --force-recreate web worker
 修改类型化定义、数据库行为或英文业务备注后，执行 `pnpm db:generate` 更新 `db/schema.sql`，执行 `pnpm db:check` 验证；生成器不改写迁移文件，并拒绝缺表、缺字段或空备注的输出。
 
 迁移在同一个事务与 advisory lock 下验证已执行版本的完整 catalog、校验 checksum、应用缺少版本并核对目标快照。执行记录写入 `envoy_meta.migrations`，BullMQ 单独维护其内部结构。
-此重置后的 V1 需要新数据库；非空但没有迁移记录的应用数据库会被拒绝。后续有记录的升级保留业务数据。SQL 失败、结构漂移或 checksum 不符会拒绝执行并回滚，不会自动修复或清库。
+统一 V1 使用有序迁移原地升级生产数据库并保留历史数据。非空但没有迁移记录的数据库会被拒绝。不得为 API 归并重建生产库。SQL 失败、结构漂移或 checksum 不符会拒绝执行并回滚，不会自动修复或清库。
 
 未来执行需要表锁的迁移前，先备份并停止、排空 Web/Worker 写入；遇到锁冲突时排空写入后重试。
 迁移成功后再启动对应 Web/Worker，健康检查与 Worker 启动要求迁移记录达到当前版本。
@@ -134,7 +112,7 @@ sudo docker compose up -d --no-deps --force-recreate web worker
 
 `git pull --ff-only` 可以继续使用：它更新受 Git 管理的文件，并在分支历史分叉时拒绝合并，但不会删除未跟踪文件。
 Docker 的 `COPY . .` 会将未被 `.dockerignore` 排除的旧源码一并加入构建。源码检查脚本只读检查已跟踪修改和未跟踪文件，
-发现差异立即拒绝部署；已被 Git 忽略的 `.env.production`、`docker-compose.yml` 等服务器配置仍可保留。
+发现差异立即拒绝部署；生产环境配置文件仍被 Git 忽略。`docker-compose.yml` 随仓库更新，修改它会被部署检查识别。
 脚本不会删除文件或修改权限。应用改动应先提交到仓库，不要直接在部署目录编辑或上传覆盖源码。
 
 ### 构建仍引用已删除的旧接口
@@ -163,7 +141,7 @@ sudo docker compose restart web worker
 sudo docker compose down
 ```
 
-修改 `.env.production` 后，重新创建容器：
+修改 .env.production 后，重新创建容器：
 
 ```bash
 sudo docker compose config --quiet &&

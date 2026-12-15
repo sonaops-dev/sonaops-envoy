@@ -9,7 +9,7 @@ import { recordRequest } from "@/server/request-log";
 import { getDelivery, getRequestDiagnostic } from "@/modules/outbound/public";
 import { getInboundAttachment, getInboundMessage } from "@/modules/inbound/public";
 import { GET as openapi } from "@/app/api/v1/openapi.json/route";
-import { GET as getMessage } from "@/app/api/v2/messages/[id]/route";
+import { GET as getMessage } from "@/app/api/v1/messages/[id]/route";
 vi.mock("@/server/auth", () => ({ authenticateService: vi.fn() }));
 vi.mock("@/platform/runtime-store", () => ({ enforceRateLimit: vi.fn() }));
 vi.mock("@/platform/database", async importOriginal => {
@@ -107,6 +107,9 @@ describe("public API boundary", () => {
     vi.mocked(query).mockResolvedValueOnce({rows:[file]} as never).mockResolvedValueOnce({rows:[]} as never)
       .mockResolvedValueOnce({rows:[file]} as never).mockResolvedValueOnce({rows:[{status:"clean",expected_sha256:sha256,scanned_sha256:sha256,policy_version:"1",attempt_count:1,reason:null}]} as never)
       .mockResolvedValueOnce({rows:authorized?[{id:"inb"}]:[],rowCount:authorized?1:0} as never);
+    if (authorized) vi.mocked(query).mockResolvedValueOnce({rows:[file]} as never).mockResolvedValueOnce({rows:[]} as never)
+      .mockResolvedValueOnce({rows:[file]} as never).mockResolvedValueOnce({rows:[{status:"clean",expected_sha256:sha256,scanned_sha256:sha256,policy_version:"1",attempt_count:1,reason:null}]} as never)
+      .mockResolvedValueOnce({rows:[{id:"inb"}],rowCount:1} as never);
     const response = await getInboundAttachment("inb", "att", "svc");
     if(!authorized){expect(response).toBeNull();return;}
     expect(response?.headers.get("content-type")).toBe("application/octet-stream");
@@ -140,7 +143,7 @@ describe("public API boundary", () => {
     expect(document.paths["/inbound-changes"].get.responses["410"]).toBeDefined();
     expect(document.components.schemas.InboundChangePage.required).toEqual(expect.arrayContaining(["data","nextCursor","hasMore","watermark","retention"]));
     for(const resource of ["messages","inbound-messages","files"]) expect(document.paths[`/${resource}/{id}/content`].delete.responses["202"]).toBeDefined();
-    expect(document.webhooks.inboundReceived.post.parameters.map((header:{name:string})=>header.name)).toEqual(["x-envoy-id","x-envoy-timestamp","x-envoy-signature"]);
+    expect(document.webhooks.callback.post.parameters.map((header:{name:string})=>header.name)).toEqual(["x-envoy-id","x-envoy-timestamp","x-envoy-signature"]);
     expect(document.paths["/capabilities"].get.responses["200"].content["application/json"].schema.required).toContain("mail");
     expect(document.paths["/capabilities"].get.responses["200"].content["application/json"].schema.properties.attachmentSafety).toBeDefined();
     const capabilities=document.paths["/capabilities"].get.responses["200"].content["application/json"].schema.properties;
@@ -153,7 +156,7 @@ describe("public API boundary", () => {
     expect(document.paths["/files/{id}/download"].get.responses["409"]).toBeDefined();
     for(const path of ["/files/{id}/reprocess","/inbound-messages/{id}/attachments/{attachmentId}/reprocess"])
       expect(document.paths[path].post.responses["202"]).toBeDefined();
-    expect(document.webhooks.inboundReceived.post.requestBody.content["application/json"].schema.$ref).toContain("InboundReceivedEvent");
+    expect(document.webhooks.callback.post.requestBody.content["application/json"].schema.$ref).toContain("CallbackEvent");
     expect(document.components.schemas.Problem.required).toContain("requestId");
     expect(document.components.schemas.CreateMessage.properties.metadata.propertyNames.pattern).toContain("64");
     expect(document.paths["/messages"].get.responses["200"].content["application/json"].schema.properties.nextCursor).toBeDefined();

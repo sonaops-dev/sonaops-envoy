@@ -1,3 +1,5 @@
+import { browseAdmin } from "@/platform/database/admin-browse";
+import type { AdminBrowse } from "@/lib/admin-browse";
 import { query } from '@/platform/database';
 import type { CallbackDeliveryDto, CallbackEndpointDto } from '@/modules/admin/contracts';
 
@@ -10,8 +12,8 @@ export const callbackAdminReads = {
     LEFT JOIN callback_deliveries d ON d.endpoint_id=e.id
     WHERE e.url IS NOT NULL
     GROUP BY e.id,s.id,s.name ORDER BY e.created_at DESC`),
-  callbackDeliveries: () => query<CallbackDeliveryDto>(`SELECT d.id,d.endpoint_id,e.name AS endpoint,d.event_type,d.payload->>'id' AS event_id,d.payload_purged_at,d.status,d.attempt_count,d.next_attempt_at,d.response_code,d.last_error,d.delivered_at,d.created_at
-    FROM callback_deliveries d JOIN callback_endpoints e ON e.id=d.endpoint_id ORDER BY d.created_at DESC LIMIT 200`)
+  callbackDeliveries: (options?: AdminBrowse) => browseAdmin<CallbackDeliveryDto>(`SELECT e.service_id,d.id,d.endpoint_id,e.name AS endpoint,d.event_type,d.payload->>'id' AS event_id,d.payload_purged_at,d.status,d.attempt_count,d.next_attempt_at,d.response_code,d.last_error,d.delivered_at,d.created_at
+    FROM callback_deliveries d JOIN callback_endpoints e ON e.id=d.endpoint_id `, { id: 'id', time: 'created_at', search: ['id','endpoint_id','event_type','endpoint'], status: 'status', service: 'service_id' }, options)
 };
 
 type CallbackDeliveryDetailDto = import('@/modules/admin/contracts').CallbackDeliveryDto & {

@@ -23,7 +23,7 @@ export interface WebhookRepository {
     rawEventId: string
   }): Promise<void>;
 
-  existingId(accountId: string, eventId: string): Promise<string>;
+  existingId(accountId: string, eventId: string): Promise<string | null>;
 
   completeUploads(keys: string[]): Promise<void>;
 

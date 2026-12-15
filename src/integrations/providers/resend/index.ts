@@ -27,14 +27,14 @@ import {
 function client(secret: {
   type: string;
   apiKey?: string;
-}) {
+}, timeoutMs = 30_000) {
   if (secret.type !== "resend" || !secret.apiKey)
     throw new Error("Invalid Resend credential");
   const resend = new Resend(secret.apiKey);
   const request = resend.fetchRequest.bind(resend);
   resend.fetchRequest = <T>(path: string, options: RequestInit = {}) => request<T>(path, {
     ...options,
-    signal: options.signal ?? AbortSignal.timeout(30_000)
+    signal: options.signal ?? AbortSignal.timeout(timeoutMs)
   });
   return resend;
 }
@@ -273,7 +273,6 @@ export const resendModule: ProviderModule = {
         textProvenance: message.text ? "NOT_RECORDED" : "UNAVAILABLE",
         attachments,
         authorDate: fields.authorDate,
-        receivedAt: eventDate(message.created_at)
       };
     }
   },
@@ -342,6 +341,7 @@ export const resendModule: ProviderModule = {
     },
   },
   reconciliation: {
+    lookup: "external_message_id",
     async reconcile(externalMessageId, _fingerprint, context) {
       if (!externalMessageId)
         return "unknown";
@@ -351,7 +351,7 @@ export const resendModule: ProviderModule = {
   },
   health: {
     async check(context) {
-      const result = await client(context.secret).domains.list();
+      const result = await client(context.secret, 10_000).domains.list();
       return {
         healthy: !result.error,
         details: { domainCount: result.data?.data.length ?? 0, error: result.error?.message }

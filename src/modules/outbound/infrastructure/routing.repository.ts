@@ -19,11 +19,10 @@ export function createRoutingRepository(client: Pick<PoolClient, "query">): Rout
         monthly: string;
         daily: string;
       }>(`SELECT
-    count(*) FILTER (WHERE a.started_at>=date_trunc('month',now())) AS monthly,
-    count(*) FILTER (WHERE a.started_at>=date_trunc('day',now())) AS daily
-    FROM submission_attempts a JOIN submission_deliveries sd ON sd.submission_id=a.submission_id
-    WHERE a.provider_account_id=$1 AND a.started_at>=date_trunc('month',now())
-      AND a.status IN ('submitting','accepted','reconciled','unknown','reconciling')`, [input.providerAccountId]);
+      COALESCE((SELECT recipient_count FROM provider_usage_counters
+        WHERE provider_account_id=$1 AND period_kind='month' AND period_start=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::text AS monthly,
+      COALESCE((SELECT recipient_count FROM provider_usage_counters
+        WHERE provider_account_id=$1 AND period_kind='day' AND period_start=(now() AT TIME ZONE 'UTC')::date),0)::text AS daily`, [input.providerAccountId]);
     },
     lockSubmissionRecipients(input: {
       submissionId: string;
@@ -39,7 +38,11 @@ export function createRoutingRepository(client: Pick<PoolClient, "query">): Rout
       };
       seconds: number;
     }) {
-      return client.query<Record<string, unknown>>("INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,payload,available_at) VALUES ($1,'submission',$2,'submission.requested',$3,now()+$4*interval '1 second')", [input.outboxId, input.submissionId, input.payload, input.seconds]);
+      return client.query<Record<string, unknown>>(`WITH due AS (
+        UPDATE submissions SET next_attempt_at=clock_timestamp()+$4*interval '1 second'
+        WHERE id=$2 RETURNING next_attempt_at
+      ) INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,payload,available_at)
+        SELECT $1,'submission',$2,'submission.requested',$3,next_attempt_at FROM due`, [input.outboxId, input.submissionId, input.payload, input.seconds]);
     },
     enqueueReconciliation(input: {
       outboxId: string;
@@ -79,7 +82,7 @@ export function createRoutingRepository(client: Pick<PoolClient, "query">): Rout
     lockSubmission(input: {
       submissionId: string;
     }) {
-      return client.query<Submission>("SELECT * FROM submissions WHERE id=$1 FOR UPDATE", [input.submissionId]);
+      return client.query<Submission>("SELECT *,next_attempt_at<=clock_timestamp() AS ready FROM submissions WHERE id=$1 FOR UPDATE", [input.submissionId]);
     },
     lockCurrentAttempt(input: {
       currentAttemptId: string;
@@ -266,7 +269,7 @@ export function createRoutingRepository(client: Pick<PoolClient, "query">): Rout
     lockWorkflowSubmission(input: {
       submissionId: string;
     }) {
-      return client.query<Submission>("SELECT * FROM submissions WHERE id=$1 FOR UPDATE", [input.submissionId]);
+      return client.query<Submission>("SELECT *,next_attempt_at<=clock_timestamp() AS ready FROM submissions WHERE id=$1 FOR UPDATE", [input.submissionId]);
     },
     deferWorkflow(input: {
       submissionId: string;

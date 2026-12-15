@@ -116,11 +116,11 @@ export const mockModule: ProviderModule = {
         text: typeof p.text === "string" ? p.text : undefined,
         rawMime: typeof p.rawMimeBase64 === "string" ? new Uint8Array(Buffer.from(p.rawMimeBase64, "base64")) : undefined,
         attachments,
-        receivedAt: new Date(String(p.occurredAt ?? new Date().toISOString()))
       };
     }
   },
   reconciliation: {
+    lookup: "external_message_id",
     async reconcile(externalId) {
       return externalId ? "accepted" : "unknown";
     }

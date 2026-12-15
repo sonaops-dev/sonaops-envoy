@@ -11,14 +11,14 @@ import { HostedMailReader } from "@/components/hosted-mail-reader";
 import { ResourceDetail } from "@/components/admin-resource-detail";
 
 export function Inbound({ data }: { data: Data }) {
-  const items = rows(data.inbound);
+  const items = (data.inbound ?? []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   return (
     <Space direction="vertical" size="large" className={styles.stack}>
       {items.length ? (
         <TableCard title="Inbound messages">
-          <DataTable
+          <DataTable pagination={false} searchable={false}
             data={items}
             columns={[
               { title: "From", render: (_, item) => value(item, "from_email") },
@@ -66,7 +66,7 @@ export function Inbound({ data }: { data: Data }) {
           </Collapse>
         </>}
         <div className={styles.section}><Typography.Text bold>Attachments</Typography.Text>
-        <DataTable searchable={false} minWidth="640px" data={rows(item.attachments)} columns={[
+        <DataTable pagination={false} searchable={false} minWidth="640px" data={rows(item.attachments)} columns={[
           { title: "File", render: (_, file) => value(file, "file_name") },
           { title: "Size / type", render: (_, file) => `${Number(file.size_bytes).toLocaleString("en-US")} B · ${value(file, "content_type")}` },
           { title: "Scan", render: (_, file) => <StatusTag>{value(record(file.usage), "state")}</StatusTag> },

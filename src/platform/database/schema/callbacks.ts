@@ -1,4 +1,5 @@
 import {
+  bigint,
   check,
   foreignKey,
   index,
@@ -58,6 +59,7 @@ export const callbackDeliveries = pgTable("callback_deliveries", {
   terminatedAt: timestamp("terminated_at", { withTimezone: true, mode: 'string' }),
   createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+  claimGeneration: bigint("claim_generation", { mode: "bigint" }).default(sql`0`).notNull(),
 }, (table): PgTableExtraConfigValue[] => [
   index("callback_deliveries_pending_idx").using("btree", table.status.asc().nullsLast(), table.nextAttemptAt.asc().nullsLast()),
   uniqueIndex("callback_delivery_event_once").using("btree", table.endpointId.asc().nullsLast(), table.deliveryEventId.asc().nullsLast()).where(sql`(delivery_event_id IS NOT NULL)`),

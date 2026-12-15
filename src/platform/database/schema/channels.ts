@@ -1,5 +1,7 @@
 import {
   boolean,
+  bigint,
+  date,
   check,
   foreignKey,
   index,
@@ -152,3 +154,15 @@ export const providerIdentities = pgTable("provider_identities", {
   check("provider_identities_status_check", sql`status = ANY (ARRAY['pending'::text, 'verified'::text, 'failed'::text, 'disabled'::text])`),
 ]);
 
+
+export const providerUsageCounters = pgTable("provider_usage_counters", {
+  providerAccountId: text("provider_account_id").notNull(),
+  periodKind: text("period_kind").notNull(),
+  periodStart: date("period_start").notNull(),
+  recipientCount: bigint("recipient_count", { mode: "number" }).default(0).notNull(),
+}, table => [
+  primaryKey({ name: "provider_usage_counters_pkey", columns: [table.providerAccountId, table.periodKind, table.periodStart] }),
+  foreignKey({ columns: [table.providerAccountId], foreignColumns: [providerAccounts.id], name: "provider_usage_account_fk" }).onDelete("cascade"),
+  check("provider_usage_period_check", sql`period_kind IN ('day','month')`),
+  check("provider_usage_count_check", sql`recipient_count >= 0`),
+]);

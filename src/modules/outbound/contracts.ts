@@ -41,6 +41,10 @@ export type MessageContent = {
   sensitive_content?: import("@/platform/crypto/envelope").Envelope | null;
   sensitive_content_purged_at?: Date | null;
 };
+export type MessageSummaryRow = Pick<MessageRow,
+  "id" | "accepted_at" | "cursor_at" | "processing_state" | "outcome" | "counts" | "content_policy" |
+  "send_before" | "service" | "category" | "sender_snapshot" | "subject" | "reference_id" | "recipient_count">;
+
 export type MessageRow = MessageContent & {
   snapshot_deliveries: Array<Record<string, unknown> & {
     id: string;
@@ -100,6 +104,7 @@ export type Submission = {
   status: string;
   current_attempt_id: string | null;
   defer_count: number;
+  ready: boolean;
 };
 export type Attempt = {
   id: string;
@@ -136,6 +141,7 @@ export interface RawProviderReceipt {
   signature_valid: boolean;
   replay_valid: boolean;
   processing_attempt_count: number;
+  claim_generation: string;
   raw_payload_purged_at: Date | null;
   normalized_events: Array<Omit<CanonicalEvent, "occurredAt"> & {
     occurredAt: string;

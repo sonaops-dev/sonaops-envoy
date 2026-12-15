@@ -25,6 +25,9 @@ export function createWebhookIngress(dependencies: WebhookDependencies) {
     } catch { /* Persist the encrypted verified receipt; the worker owns parsing failures/retry. */
     }
     const eventId = verified.providerEventId ?? dependencies.digest(request.rawBody);
+    // Signature verification precedes duplicate detection. The unique insert still fences races.
+    const existingId = await dependencies.unitOfWork.run(repo => repo.existingId(endpoint.provider_account_id, eventId));
+    if (existingId) return { status: 202 as const, duplicate: true, id: existingId };
     const id = dependencies.id("raw");
     const storedHeaders = { ...request.headers };
     for (const name of ["authorization", "cookie", "x-api-key", "proxy-authorization"]) if (storedHeaders[name]) storedHeaders[name] = "[redacted]";
@@ -66,10 +69,11 @@ export function createWebhookIngress(dependencies: WebhookDependencies) {
           expiresAt: normalized ? new Date(Date.now() + 900_000) : null,
           normalizedJson: normalized ? JSON.stringify(normalized) : null
         });
-        if (!created) return {
-          duplicate: true,
-          id: await repository.existingId(endpoint.provider_account_id, eventId)
-        };
+        if (!created) {
+          const existing = await repository.existingId(endpoint.provider_account_id, eventId);
+          if (!existing) throw new Error("Concurrent receipt could not be located; retry the verified event");
+          return { duplicate: true, id: existing };
+        }
         if (routing) await repository.freezeInboundReceipt({
           accountId: endpoint.provider_account_id, endpointId: endpoint.id,
           externalId: routing.externalMessageId, recipients, rawEventId: id

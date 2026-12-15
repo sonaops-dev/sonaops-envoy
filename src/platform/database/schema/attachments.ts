@@ -73,11 +73,21 @@ export const pendingObjectDeletions = pgTable("pending_object_deletions", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
   lastError: text("last_error"),
   attemptCount: integer("attempt_count").default(0).notNull(),
+  deletionStartedAt: timestamp("deletion_started_at", { withTimezone: true, mode: 'string' }),
+  leaseToken: text("lease_token"),
+  leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true, mode: 'string' }),
 }, (table): PgTableExtraConfigValue[] => [
   index("pending_object_deletions_due").using("btree", table.availableAt.asc().nullsLast()),
+  check("object_deletion_lease_pair_check", sql`(lease_token IS NULL) = (lease_expires_at IS NULL)`),
   check("pending_object_deletions_attempt_count_check", sql`attempt_count >= 0`),
 ]);
 
+
+export const retiredObjectKeys = pgTable("retired_object_keys", {
+  objectKey: text("object_key").primaryKey().notNull(),
+  retiredAt: timestamp("retired_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+  nextCheckAt: timestamp("next_check_at", { withTimezone: true, mode: 'string' }).default(sql`(now()+interval '1 day')`).notNull(),
+}, table => [index("retired_objects_due_idx").using("btree", table.nextCheckAt, table.objectKey)]);
 
 export const attachmentSafety = pgTable("attachment_safety", {
   resourceId: text("resource_id").primaryKey().notNull(),

@@ -3,7 +3,7 @@ import type { Job } from "bullmq";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { POST as submitMail } from "@/app/api/v1/messages/route";
 import { POST as uploadFile } from "@/app/api/v1/files/route";
-import { GET as inspectRequest } from "@/app/api/v2/requests/[requestId]/route";
+import { GET as inspectRequest } from "@/app/api/v1/requests/[requestId]/route";
 import { createMessageSchema } from "@/lib/contracts";
 import { acceptMessage, cancelMessage, getMessage, MessageValidationError, retryMessage } from "@/modules/outbound/public";
 import { createSuppression } from "@/modules/suppressions/public";
@@ -70,7 +70,7 @@ describe("canonical transport observation",()=>{
   expect(response.status).toBe(422);
   const problem=await response.json();
   expect(problem).toMatchObject({code:"VALIDATION_FAILED",diagnostic:{source:"ENVOY",code:"INVALID_RECIPIENT",reasonCode:"INVALID_RECIPIENT",stage:"PREPARATION",detailAvailability:"SPECIFIC",evidence:{}}});
-  const diagnostic=await inspectRequest(request(`/api/v2/requests/${problem.requestId}`),{params:Promise.resolve({requestId:problem.requestId})});
+  const diagnostic=await inspectRequest(request(`/api/v1/requests/${problem.requestId}`),{params:Promise.resolve({requestId:problem.requestId})});
   expect((await diagnostic.json()).problem.diagnostic).toEqual(problem.diagnostic);
   const retained=(await query("SELECT details FROM request_logs WHERE request_id=$1",[problem.requestId])).rows[0];
   expect(JSON.stringify(retained)).not.toMatch(/alice|gmail|624918/);
@@ -201,9 +201,9 @@ describe("native API integration", () => {
     await applyCanonicalEvent("pa_mock", null, { id: crypto.randomUUID(), externalMessageId, recipient: recipient.recipient_email, type: "delivered", occurredAt: new Date(), metadata: {} });
     const delivery = await getDelivery(recipient.id, serviceId);
     expect(delivery?.lifecycle).toBe("submitting");
-    const callbacks = (await query<{ payload: { data: { lifecycle: string; currentLifecycle: string } } }>("SELECT c.payload FROM callback_deliveries c JOIN delivery_events e ON e.id=c.delivery_event_id WHERE e.delivery_id=$1 AND e.event_type='delivered'", [recipient.id])).rows;
+    const callbacks = (await query<{ payload: { data: { messageId: string; deliveryId: string; attemptId: string } } }>("SELECT c.payload FROM callback_deliveries c JOIN delivery_events e ON e.id=c.delivery_event_id WHERE e.delivery_id=$1 AND e.event_type='delivered'", [recipient.id])).rows;
     expect(callbacks).toHaveLength(1);
-    expect(callbacks[0].payload.data).toMatchObject({ lifecycle: "delivered", currentLifecycle: "submitting" });
+    expect(callbacks[0].payload.data).toEqual({ messageId: row.id, deliveryId: recipient.id, attemptId: prepared.attemptId });
   });
 
   it("retries only the failed Bcc recipient, preserving original visible headers and idempotent retry results", async () => {
@@ -258,7 +258,8 @@ describe("native API integration", () => {
     expect(retry?.queued).toBe(1);
     const send = vi.spyOn(providerRegistry("mock").sender, "send");
     try {
-      // The old group is consumed after its Cc recipient has moved to manual work.
+      // The due old group is consumed after its Cc recipient has moved to manual work.
+      await query("UPDATE submissions SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE id=$1", [row.submissionId]);
       await processDelivery(job(row.submissionId));
       const queued = (await query<{ id: string }>("SELECT id FROM submissions WHERE message_id=$1 AND status='queued' ORDER BY id", [row.id])).rows;
       expect(queued).toHaveLength(2);
@@ -344,7 +345,8 @@ describe("native API integration", () => {
       expect(detail?.diagnostic).toMatchObject({ code: "PROVIDER_RATE_LIMITED", source:"PROVIDER", stage: "SUBMISSION", reasonCode:null });
       expect(detail?.attempts[0].diagnostic).toMatchObject({ code: "PROVIDER_RATE_LIMITED" });
       const callbacks = (await query<{ payload: { data: { diagnostic?: unknown } } }>("SELECT payload FROM callback_deliveries WHERE endpoint_id=$1 AND payload#>>'{data,messageId}'=$2", [`cb_${suffix}`, row.id])).rows;
-      expect(callbacks.some(item => JSON.stringify(item.payload.data.diagnostic)?.includes("PROVIDER_RATE_LIMITED"))).toBe(true);
+      expect(callbacks.length).toBeGreaterThan(0);
+      expect(callbacks.every(item => item.payload.data.diagnostic === undefined)).toBe(true);
     } finally { send.mockRestore(); }
   });
 

@@ -8,7 +8,7 @@ type ReconciliationDependencies =
       provider_account_id: string;
       external_message_id: string | null;
       request_fingerprint: string;
-    }): Promise<"accepted" | "not_accepted" | "unknown">;
+    }): Promise<"accepted" | "not_accepted" | "unknown" | "unavailable">;
   };
 };
 
@@ -17,10 +17,13 @@ export function createReconciliationWorkflow(dependencies: ReconciliationDepende
     const attempt = await dependencies.getAttemptForReconciliation(attemptId);
     if (!attempt || !["unknown", "reconciling"].includes(attempt.status))
       return;
+    let outcome: "accepted" | "not_accepted" | "unknown" | "unavailable";
     try {
-      await dependencies.markReconciled(attempt.id, await dependencies.reconciler.reconcile(attempt));
+      outcome = await dependencies.reconciler.reconcile(attempt);
     } catch {
-      await dependencies.markReconciled(attempt.id, "unknown");
+      outcome = "unknown";
     }
+    // Persistence failure must be retried by the queue without discarding a definitive provider result.
+    await dependencies.markReconciled(attempt.id, outcome);
   };
 }

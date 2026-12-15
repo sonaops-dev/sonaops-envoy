@@ -5,6 +5,7 @@ export const retentionPolicies = {
   inbound: "ENVOY_RETENTION_INBOUND_DAYS",
   callbacks: "ENVOY_RETENTION_CALLBACK_DAYS",
   requestLogs: "ENVOY_RETENTION_REQUEST_LOG_DAYS",
+  outboxArchive: "ENVOY_RETENTION_OUTBOX_DAYS",
   auditDetails: "ENVOY_RETENTION_AUDIT_DETAILS_DAYS",
 } as const;
 export type RetentionCategory = keyof typeof retentionPolicies;
@@ -13,11 +14,13 @@ export type RetentionOptions = {
   batchSize: number;
   days: Partial<Record<RetentionCategory, number>>;
 };
-export type RetentionResult = Record<RetentionCategory | "objectDeletions", {
+export type StreamPrunePlan = { serviceId: string; fromFloor: string; throughPosition: string; eligible: number; applied: number };
+export type RetentionResult = Record<RetentionCategory | "objectDeletions" | "inboundChanges" | "outboundChanges", {
   enabled: boolean;
   eligible: number;
   applied: number;
   failed: number;
+  streams?: StreamPrunePlan[];
 }>;
 
 export function retentionOptions(env: Partial<NodeJS.ProcessEnv> = process.env, apply = false): RetentionOptions {

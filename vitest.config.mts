@@ -5,6 +5,9 @@ export default defineConfig({
   test: {
     environment: "node",
     fileParallelism: false,
+    // Populated catalog verification and Docker-backed PostgreSQL upgrades include real I/O.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
     include: ["tests/**/*.test.ts"],
     globalSetup: ["tests/global-setup.ts"],
     setupFiles: ["tests/setup.ts"],

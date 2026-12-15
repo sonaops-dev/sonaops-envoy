@@ -1,3 +1,4 @@
+import { callbackEvent, callbackEventSchema } from "@/contracts/callbacks";
 import { type CallbackClaim, type CallbackInput, callbackInputSchema } from "../contracts";
 import { callbackFailure, CallbackUrlPolicyError } from "../domain/policy";
 import type { CallbackDependencies } from "./ports";
@@ -6,7 +7,7 @@ export function createCallbackService(deps: CallbackDependencies) {
   const { unitOfWork, transport, secrets, id, now } = deps;
   const scheduleFailure = (row: CallbackClaim, message: string, responseCode: number | null = null, terminal = false) => unitOfWork.run(async repo => {
     const failure = callbackFailure(row.attempt, terminal);
-    const availableAt = await repo.recordFailure(row.id, row.attempt, {
+    const availableAt = await repo.recordFailure(row.id, row.generation, {
       ...failure,
       message: message.slice(0, 2000),
       responseCode
@@ -22,22 +23,23 @@ export function createCallbackService(deps: CallbackDependencies) {
       }
       try {
         if (!row.eligible) throw new CallbackUrlPolicyError("CALLBACK_BINDING_OR_SUBSCRIPTION_INVALID");
+        if (!callbackEventSchema.safeParse(row.payload).success) throw new CallbackUrlPolicyError("CALLBACK_CONTRACT_INVALID");
         const body = JSON.stringify(row.payload), timestamp = Math.floor(now().getTime() / 1000).toString();
         const response = await transport.send(row.url, body, {
           "content-type": "application/json", "x-envoy-id": String(row.payload.id),
           "x-envoy-timestamp": timestamp, "x-envoy-signature": `v1=${secrets.sign(row, timestamp, body)}`,
         }, async () => {
-          const current = await deps.repository.currentDispatch(row.id, row.attempt);
+          const current = await deps.repository.currentDispatch(row.id, row.generation);
           if (!current?.eligible) throw new CallbackUrlPolicyError("CALLBACK_BINDING_OR_SUBSCRIPTION_INVALID");
           if (current.url !== row.url || current.secretCiphertext !== row.secretCiphertext) throw new Error("Callback configuration changed before dispatch");
         });
-        if (response.status < 200 || response.status >= 300) await scheduleFailure(row, response.body || response.statusText, response.status);
-        else await deps.repository.markDelivered(row.id, row.attempt, response.status);
+        if (response.status < 200 || response.status >= 300) await scheduleFailure(row, `CALLBACK_HTTP_${response.status}`, response.status);
+        else await deps.repository.markDelivered(row.id, row.generation, response.status);
       } catch (error) {
-        await scheduleFailure(row, error instanceof Error ? error.message : "Callback delivery failed", null, error instanceof CallbackUrlPolicyError);
+        await scheduleFailure(row, error instanceof CallbackUrlPolicyError ? error.message : "CALLBACK_TRANSPORT_FAILED", null, error instanceof CallbackUrlPolicyError);
       }
     },
-    deadLetterCallback: (deliveryId: string, message: string) => deps.repository.deadLetter(deliveryId, message),
+    deadLetterCallback: (deliveryId: string, message: string, jobId: string) => deps.repository.deadLetter(deliveryId, message, jobId),
     terminateCallback: (deliveryId: string, actor: string) => unitOfWork.run(async repo => {
       if (!await repo.terminate(deliveryId)) throw new Error("Only dead-letter callbacks can be terminated");
       await repo.audit(actor, "callback_delivery.terminate", "callback_delivery", deliveryId);
@@ -79,13 +81,13 @@ export function createCallbackService(deps: CallbackDependencies) {
       return deliveries.length;
     }),
     async testCallback(endpointId: string, actor: string) {
-      const deliveryId = id("cbx"), payload = {
+      const deliveryId = id("cbx"), payload = callbackEvent({
         id: id("event"),
-        apiVersion: "2026-09-01",
+        apiVersion: "v1",
         type: "endpoint.test",
         occurredAt: now().toISOString(),
         data: { message: "Envoy callback endpoint test" }
-      };
+      });
       await unitOfWork.run(async repo => {
         if (!await repo.isActive(endpointId)) throw new Error("An active callback endpoint is required for a test delivery");
         await repo.createTest(deliveryId, endpointId, payload);

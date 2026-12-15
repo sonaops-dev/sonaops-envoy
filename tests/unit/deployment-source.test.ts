@@ -17,7 +17,8 @@ function repository() {
   mkdirSync(join(root, "scripts"));
   mkdirSync(join(root, "src"));
   copyFileSync(new URL("../../scripts/check-deployment-source.sh", import.meta.url), join(root, "scripts/check-deployment-source.sh"));
-  writeFileSync(join(root, ".gitignore"), ".env.production\ndocker-compose.yml\n");
+  writeFileSync(join(root, ".gitignore"), ".env.production\n");
+  writeFileSync(join(root, "docker-compose.yml"), "services: {}\n");
   writeFileSync(join(root, "src/current.ts"), "export const current = true;\n");
   git("add", ".");
   git("-c", "user.name=Deployment Test", "-c", "user.email=deployment@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "Initial source");
@@ -32,10 +33,17 @@ describe("deployment source preflight", () => {
   it("accepts a clean commit with ignored server configuration", () => {
     const fixture = repository();
     writeFileSync(join(fixture.root, ".env.production"), "SERVER_CONFIGURATION=local\n");
-    writeFileSync(join(fixture.root, "docker-compose.yml"), "services: {}\n");
     const result = fixture.check();
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("Deployment source verified:");
+  });
+
+  it("rejects server changes to the tracked production Compose file", () => {
+    const fixture = repository();
+    writeFileSync(join(fixture.root, "docker-compose.yml"), "services: { web: {} }\n");
+    const result = fixture.check();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("docker-compose.yml");
   });
 
   it("rejects an untracked retired route without deleting or changing it", () => {

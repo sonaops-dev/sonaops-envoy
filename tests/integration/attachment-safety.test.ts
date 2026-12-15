@@ -8,7 +8,7 @@ import { createMessageSchema,outboundFileSchema } from "@/lib/contracts";
 import { getOutboundFile, uploadOutboundFile } from "@/modules/attachments/public";
 import { processAttachmentScan, retryAttachmentScan, scheduleAttachmentScans } from "@/modules/attachments/public";
 import { downloadAttachment } from "@/modules/attachments/public";
-import { purgeContent } from "@/modules/identity/public";
+import { purgeContent } from "@/modules/content-lifecycle/public";
 import { acceptMessage, cancelMessage } from "@/modules/outbound/public";
 import { processDelivery } from "@/worker/delivery";
 import { providerRegistry } from "@/integrations/providers/registry";
@@ -247,21 +247,22 @@ describe("private attachment safety lifecycle",()=>{
    expect(await row(uploaded.id)).toMatchObject({status:"malicious",attempt_count:2});
   }finally{release();get.mockRestore();await clean.close();}
  });
- it("linearizes download and erase, and denies every later read",async()=>{
+ it("allows erasure during storage I/O and denies the download after its final check",async()=>{
   const uploaded=await file();await scanClean(uploaded.id);
   let release!:()=>void,entered!:()=>void;
   const gate=new Promise<void>(resolve=>{release=resolve;}),waiting=new Promise<void>(resolve=>{entered=resolve;});
   const store=objectStore(),original=store.get.bind(store);
   const get=vi.spyOn(store,"get").mockImplementationOnce(async(...args)=>{const bytes=await original(...args);entered();await gate;return bytes;});
   try {
-   const download=downloadAttachment("outbound",uploaded.id,a);await waiting;
-   let erased=false;const erasure=purgeContent("file",uploaded.id,a).then(value=>{erased=true;return value;});
-   await new Promise(resolve=>setTimeout(resolve,20));expect(erased).toBe(false);
-   release();expect(await (await download)!.text()).toBe(bytes.toString());await erasure;
+   const download=downloadAttachment("outbound",uploaded.id,a);
+   const denied=expect(download).rejects.toMatchObject({code:"FILE_UNAVAILABLE"});
+   await waiting;
+   await purgeContent("file",uploaded.id,a);
+   release();await denied;
    await expect(downloadAttachment("outbound",uploaded.id,a)).rejects.toMatchObject({code:"FILE_UNAVAILABLE"});
   }finally{release();get.mockRestore();}
  });
- it("keeps the provider boundary protected from concurrent file reprocessing",async()=>{
+ it("allows file reprocessing after final authorization without holding a network transaction",async()=>{
   const uploaded=await file();await scanClean(uploaded.id);const accepted=await acceptMessage({identity,input:input([uploaded.id]),idempotencyKey:createId("op")});
   let release!:()=>void,entered!:()=>void;
   const gate=new Promise<void>(resolve=>{release=resolve;}),waiting=new Promise<void>(resolve=>{entered=resolve;});
@@ -269,7 +270,7 @@ describe("private attachment safety lifecycle",()=>{
   try {
    const work=processDelivery(job(await submission(accepted.message.id)));await waiting;
    let reprocessed=false;const change=retryAttachmentScan(uploaded.id,"outbound",a,"fixture").then(()=>{reprocessed=true;});
-   await new Promise(resolve=>setTimeout(resolve,20));expect(reprocessed).toBe(false);
+   await change;expect(reprocessed).toBe(true);
    release();await work;await change;expect(send).toHaveBeenCalledTimes(1);
    expect((await getOutboundFile(uploaded.id,a))!.usage.canSend).toBe(false);
   }finally{release();send.mockRestore();}
@@ -315,7 +316,7 @@ describe("private attachment safety lifecycle",()=>{
   await query("INSERT INTO raw_provider_events(id,provider_account_id,webhook_endpoint_id,native_type,signature_valid,replay_valid,headers,processed_at) VALUES($1,'pa_mock','pwe_mock','inbound',true,true,'{}',now())",[rawId]);
   const externalId=createId("external");
   await persistInbound({providerAccountId:"pa_mock",webhookEndpointId:"pwe_mock",rawEventId:rawId,message:{externalMessageId:externalId,
-   from:"author@example.test",to:[`${tag}@mail.atlas.test`],cc:[],bcc:[],envelopeRecipients:[`${tag}@mail.atlas.test`],subject:"body",text:"body",receivedAt:new Date(),
+   from:"author@example.test",to:[`${tag}@mail.atlas.test`],cc:[],bcc:[],envelopeRecipients:[`${tag}@mail.atlas.test`],subject:"body",text:"body",
    attachments:[{fileName:"inline.png",contentType:"image/png",content:bytes,contentId:"inline-id"}]}});
   const id=(await query<{id:string}>("SELECT id FROM inbound_messages WHERE external_message_id=$1 AND service_id=$2",[externalId,a])).rows[0].id;
   const attachment=(await getInboundMessage(id,a))!.attachments[0];

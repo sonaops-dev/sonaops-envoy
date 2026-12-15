@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createContentService } from '@/modules/identity/application/content';
-import type { ContentRepository, ContentUnitOfWork, LockOwnedContentRow } from '@/modules/identity/application/content-ports';
+import { createContentService } from '@/modules/content-lifecycle/application/service';
+import type { ContentRepository, ContentUnitOfWork, LockOwnedContentRow } from '@/modules/content-lifecycle/application/ports';
 
 function harness(row: LockOwnedContentRow | null, overrides: Partial<ContentRepository> = {}) {
   const calls: string[] = [];
@@ -25,7 +25,7 @@ function harness(row: LockOwnedContentRow | null, overrides: Partial<ContentRepo
     },
   }) as ContentRepository;
   const run = vi.fn(async (work: Parameters<ContentUnitOfWork['run']>[0]) => work(repository));
-  const purge = createContentService({ run } as ContentUnitOfWork);
+  const { purgeContent: purge } = createContentService({ run } as ContentUnitOfWork);
   return { purge, calls, implementation, run };
 }
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { callbackEventSchema } from "@/contracts/callbacks";
 import {
   acceptedMessageSchema,
   contentPurgeSchema,
@@ -45,7 +46,6 @@ const pageParameters = [query("limit", {
   description: "Opaque cursor from nextCursor; retain the same filters. Inbound browse cursors use inbound.; inbound-changes and outbound-changes use independent Service stream cursors."
 })];
 const id = { name: "id", in: "path", required: true, schema: { type: "string" } };
-const diagnosticServer = { servers: [{ url: "/api/v2" }] };
 const headers = {
   "X-Request-ID": { schema: { type: "string" } },
   "RateLimit-Limit": { schema: { type: "integer" } },
@@ -85,10 +85,6 @@ function operation(summary: string, schema: object, parameters: object[] = [], s
   };
 }
 
-function diagnosticOperation(...args: Parameters<typeof operation>) {
-  return { ...operation(...args), ...diagnosticServer };
-}
-
 const body = (name: string, required = true) => ({ requestBody: { required, content: json(ref(name)) } });
 
 export function GET(request: Request) {
@@ -103,6 +99,7 @@ export function GET(request: Request) {
     InboundChangePage: inboundChangePageSchema,
     OutboundChangePage: outboundChangePageSchema,
     InboundReceivedEvent: inboundReceivedEventSchema,
+    CallbackEvent: callbackEventSchema,
     MailDiscovery: mailDiscoverySchema,
     CreateMessage: createMessageSchema,
     RetryMessage: retryMessageSchema,
@@ -162,7 +159,7 @@ export function GET(request: Request) {
           }], "202"), ...body("CreateMessage")
         },
       },
-      "/messages/{id}": { get: diagnosticOperation("Read message and recipient deliveries", ref("MessageDetail"), [id]) },
+      "/messages/{id}": { get: operation("Read message and recipient deliveries", ref("MessageDetail"), [id]) },
       "/messages/{id}/retry": {
         post: {
           ...operation("Retry eligible deliveries; skipped entries explain suppressed or ineligible recipients", {
@@ -195,14 +192,14 @@ export function GET(request: Request) {
         }, [id], "202")
       },
       "/deliveries": {
-        get: diagnosticOperation("List recipient deliveries", page("Delivery"), [...pageParameters, query("messageId", { type: "string" }), query("status", {
+        get: operation("List recipient deliveries", page("Delivery"), [...pageParameters, query("messageId", { type: "string" }), query("status", {
           type: "string",
           enum: deliveryStatuses
         })])
       },
-      "/deliveries/{id}": { get: diagnosticOperation("Read normalized outcome, attempts and events", ref("DeliveryDetail"), [id]) },
+      "/deliveries/{id}": { get: operation("Read normalized outcome, attempts and events", ref("DeliveryDetail"), [id]) },
       "/events": {
-        get: diagnosticOperation("List events; IDs match callback envelope IDs", page("Event"), [...pageParameters, query("deliveryId", { type: "string" }), query("messageId", { type: "string" }), query("type", {
+        get: operation("List events; IDs match callback envelope IDs", page("Event"), [...pageParameters, query("deliveryId", { type: "string" }), query("messageId", { type: "string" }), query("type", {
           type: "string",
           enum: eventTypes
         })])
@@ -270,10 +267,10 @@ export function GET(request: Request) {
           responses: { "204": { description: "Removed", headers }, ...errors }
         }
       },
-      "/messages/{id}/events": { get: diagnosticOperation("Read recipient and submission events with structured diagnostics; IDs match callbacks", page("Event"), [id, ...pageParameters]) },
-      "/messages/{id}/attempts": { get: diagnosticOperation("Read service-scoped submission attempts and associated recipients", page("SubmissionAttempt"), [id, ...pageParameters]) },
+      "/messages/{id}/events": { get: operation("Read recipient and submission events with structured diagnostics; IDs match callbacks", page("Event"), [id, ...pageParameters]) },
+      "/messages/{id}/attempts": { get: operation("Read service-scoped submission attempts and associated recipients", page("SubmissionAttempt"), [id, ...pageParameters]) },
       "/requests/{requestId}": {
-        get: diagnosticOperation("Read an authenticated request, including rejection before message acceptance", ref("RequestDiagnostic"), [{
+        get: operation("Read an authenticated request, including rejection before message acceptance", ref("RequestDiagnostic"), [{
           ...id,
           name: "requestId"
         }])
@@ -401,10 +398,10 @@ export function GET(request: Request) {
       },
     },
     webhooks: {
-      inboundReceived: {
+      callback: {
         post: {
-          summary: "Signed inbound receipt; HTTP success acknowledges durable receipt, not completed business processing",
-          description: "At least once. Accept at most 300 seconds of absolute clock skew; verify HMAC-SHA256(timestamp + '.' + the raw UTF-8 body) with the single current callback secret in constant time. Each retry signs the same event ID/body using its current attempt timestamp. Deduplicate on x-envoy-id, which equals payload.id. Use the service key to fetch content and attachments. Only this service's matched SMTP recipients are included.",
+          summary: "Signed V1 change notification; HTTP success acknowledges durable receipt",
+          description: "At least once. Accept at most 300 seconds of absolute clock skew; verify HMAC-SHA256(timestamp + '.' + the raw UTF-8 body) with the single current callback secret in constant time. Each retry signs the same event ID/body using its current attempt timestamp. Deduplicate on x-envoy-id, which equals payload.id. Use the service key to fetch content and attachments. The payload carries resource identifiers. Fetch current authorized state through the Service API; reconcile missed notifications through change feeds.",
           security: [], parameters: [
             { name: "x-envoy-id", in: "header", required: true, schema: { type: "string" } },
             {
@@ -420,7 +417,7 @@ export function GET(request: Request) {
               schema: { type: "string", pattern: "^v1=[a-f0-9]{64}$" }
             },
           ],
-          requestBody: { required: true, content: json(ref("InboundReceivedEvent")) },
+          requestBody: { required: true, content: json(ref("CallbackEvent")) },
           responses: {
             "2XX": { description: "Durably received; business processing state is unknown to Envoy" },
             default: { description: "Delivery failed; Envoy retries and eventually dead-letters" }

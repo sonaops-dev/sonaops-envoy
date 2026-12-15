@@ -25,8 +25,7 @@ export const providerSender = {
         }, () => account.module.sender.send(submission.message, account.context));
       });
     } catch (error) {
-      // The attachment guard can fail to COMMIT after a definitive network response.
-      // Preserve that response rather than converting provider acceptance into a retry.
+      // Preserve any definitive response after the external submission boundary.
       if (result)
         return result;
       if (error instanceof AttachmentUseError)
@@ -47,10 +46,10 @@ export const providerReconciler = {
     provider_account_id: string;
     external_message_id: string | null;
     request_fingerprint: string;
-  }): Promise<"accepted" | "not_accepted" | "unknown"> {
+  }): Promise<"accepted" | "not_accepted" | "unknown" | "unavailable"> {
     const account = await loadProviderAccount(attempt.provider_account_id, { allowNonActive: true });
-    if (!account.module.reconciliation)
-      return "unknown";
+    if (!account.module.reconciliation || account.module.reconciliation.lookup === "external_message_id" && !attempt.external_message_id)
+      return "unavailable";
     return account.module.reconciliation.reconcile(attempt.external_message_id, attempt.request_fingerprint, account.context);
   },
 };

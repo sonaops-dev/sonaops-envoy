@@ -5,7 +5,7 @@ import { database } from "@/platform/database";
 import { messages } from "@/platform/database/schema/outbound";
 import type { Pool, PoolClient } from "pg";
 import type { MessageRepository } from "../application/ports";
-import type { MessageContent, MessageRow } from "../contracts";
+import type { MessageContent, MessageRow, MessageSummaryRow } from "../contracts";
 
 const stats = `JOIN LATERAL (SELECT count(*)::int AS total,
   count(*) FILTER(WHERE lifecycle_status='queued')::int AS queued,
@@ -15,7 +15,7 @@ const stats = `JOIN LATERAL (SELECT count(*)::int AS total,
   count(*) FILTER(WHERE lifecycle_status='canceled')::int AS canceled,
   jsonb_build_object(${deliveryStatuses.map(status => `'${status}',count(*) FILTER(WHERE lifecycle_status='${status}')`).join(",")},'suppressed',count(*) FILTER(WHERE compliance_status='suppressed')) AS counts
   FROM deliveries WHERE message_id=m.id) ds ON true`;
-const projection = `SELECT m.*,m.sender_snapshot->>'service' AS service,m.message_category AS category,ds.counts,
+const projectMessage = (columns: string) => `SELECT ${columns},m.sender_snapshot->>'service' AS service,m.message_category AS category,ds.counts,
   CASE WHEN ds.queued=ds.total THEN 'queued' WHEN ds.active>0 OR ds.unknown>0 THEN 'processing' ELSE 'finished' END AS processing_state,
   CASE WHEN ds.unknown>0 THEN 'unknown' WHEN ds.active>0 THEN 'pending' WHEN ds.delivered=ds.total THEN 'succeeded'
     WHEN ds.canceled=ds.total THEN 'canceled' WHEN ds.delivered>0 THEN 'partially_failed' ELSE 'failed' END AS outcome,
@@ -24,6 +24,47 @@ const projection = `SELECT m.*,m.sender_snapshot->>'service' AS service,m.messag
 
 export function createMessageRepository(client: Pool | PoolClient): MessageRepository {
   return {
+    async recordAcceptedRequest(input: { requestId: string; serviceId: string; messageId: string }) {
+      await client.query(`INSERT INTO request_logs(request_id,method,path,status_code,duration_ms,actor,service_id,message_id)
+        VALUES($1,'POST','/api/v1/messages',202,0,$2,$3,$4)`,
+        [input.requestId, "service:"+input.serviceId, input.serviceId, input.messageId]);
+    },
+
+    findRecipientSuppressions(input) {
+      return client.query<{ email: string; reason: string }>(`SELECT DISTINCT ON(email_normalized) email_normalized AS email,reason
+        FROM suppressions WHERE active=true AND email_normalized=ANY($1::text[])
+        AND (expires_at IS NULL OR expires_at>now()) AND (scope_type='global' OR (scope_type='service' AND service_id=$2)
+          OR (scope_type='list' AND service_id=$2 AND list_id=$3))
+        ORDER BY email_normalized,CASE scope_type WHEN 'global' THEN 0 WHEN 'service' THEN 1 ELSE 2 END,created_at,id`,
+        [input.emails.map(email => email.toLowerCase()), input.serviceId, input.listId]);
+    },
+    async initializeRecipients(input) {
+      // These deliveries are private to the acceptance transaction. Initialize their sole snapshot in a set;
+      // later observations continue through the normal locked event projection workflow.
+      const json = JSON.stringify(input.recipients);
+      await client.query(`INSERT INTO deliveries(id,message_id,recipient_email,recipient_name,recipient_role,lifecycle_status,compliance_status,diagnostic,retry_disposition)
+        SELECT r."deliveryId",$1,r.email,r."recipientName",r.role,
+          CASE WHEN r.diagnostic IS NULL THEN 'queued' ELSE 'failed' END,
+          CASE WHEN r.diagnostic IS NULL THEN 'clean' ELSE 'suppressed' END,r.diagnostic,
+          CASE WHEN r.diagnostic IS NULL THEN '{"owner":"ENVOY","action":"SCHEDULED","nextAttemptAt":null}'::jsonb
+            ELSE '{"owner":"NONE","action":"STOPPED","nextAttemptAt":null}'::jsonb END
+        FROM jsonb_to_recordset($2::jsonb) AS r("deliveryId" text,email text,"recipientName" text,role text,diagnostic jsonb)`, [input.messageId,json]);
+      await client.query(`INSERT INTO delivery_events(id,delivery_id,event_type,occurred_at,canonical_payload,source_key)
+        SELECT r->>'eventId',r->>'deliveryId',CASE WHEN r->'diagnostic'='null'::jsonb THEN 'queued' ELSE 'suppressed' END,$3,
+          jsonb_build_object('id',r->>'eventId','sourceId',r->>'deliveryId','type',CASE WHEN r->'diagnostic'='null'::jsonb THEN 'queued' ELSE 'suppressed' END,
+            'occurredAt',$3::timestamptz,'metadata',CASE WHEN r->'diagnostic'='null'::jsonb THEN '{}'::jsonb ELSE jsonb_build_object('diagnostic',r->'diagnostic') END),
+          'message:'||$1||':'||(r->>'deliveryId')||':accepted'
+        FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS batch(r,position) ORDER BY position`, [input.messageId,json,input.acceptedAt]);
+      await client.query(`WITH callbacks AS (
+        INSERT INTO callback_deliveries(id,endpoint_id,delivery_event_id,event_type,payload)
+        SELECT r->>'callbackId',e.id,r->>'eventId',r#>>'{callbackPayload,type}',r->'callbackPayload'
+        FROM jsonb_array_elements($2::jsonb) r JOIN callback_endpoints e ON e.service_id=$1
+          AND e.status='active' AND (r#>>'{callbackPayload,type}')=ANY(e.subscribed_events)
+        WHERE r->'callbackPayload'<>'null'::jsonb RETURNING id
+      ) INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,payload)
+        SELECT r->>'outboxId','callback',c.id,'callback.requested',jsonb_build_object('callbackDeliveryId',c.id)
+        FROM jsonb_array_elements($2::jsonb) r JOIN callbacks c ON c.id=r->>'callbackId'`, [input.serviceId,json]);
+    },
     isRecipientSuppressed(input: {
       email: string;
       serviceId: string;
@@ -134,15 +175,6 @@ export function createMessageRepository(client: Pool | PoolClient): MessageRepos
       }).returning({ acceptedAt: messages.acceptedAt });
       return { rows: accepted.map(row => ({ accepted_at: new Date(row.acceptedAt) })), rowCount: accepted.length };
     },
-    insertDelivery(input: {
-      deliveryId: string;
-      messageId: string;
-      email: string;
-      recipientName: string | null;
-      role: "to" | "cc" | "bcc";
-    }) {
-      return client.query<Record<string, unknown>>("INSERT INTO deliveries(id,message_id,recipient_email,recipient_name,recipient_role) VALUES ($1,$2,$3,$4,$5)", [input.deliveryId, input.messageId, input.email, input.recipientName, input.role]);
-    },
     listAuthorizedMessages(input: {
       serviceId: string;
       referenceId: string | null;
@@ -152,7 +184,7 @@ export function createMessageRepository(client: Pool | PoolClient): MessageRepos
       outcome: string | null;
       limit: number;
     }) {
-      return client.query<MessageRow>(`SELECT * FROM (${projection} WHERE m.service_id=$1 AND ${outboundDomainAccess('m')}
+      return client.query<MessageSummaryRow>(`SELECT * FROM (${projectMessage("m.id,m.accepted_at,m.content_policy,m.send_before,m.sender_snapshot,m.subject,m.reference_id,m.recipient_count")} WHERE m.service_id=$1 AND ${outboundDomainAccess('m')}
     AND ($2::text IS NULL OR m.reference_id=$2) AND ($3::timestamptz IS NULL OR (m.accepted_at,m.id)<($3,$4))) result
     WHERE ($5::text IS NULL OR processing_state=$5) AND ($6::text IS NULL OR outcome=$6)
     ORDER BY accepted_at DESC,id DESC LIMIT $7`, [input.serviceId, input.referenceId, input.at, input.relatedId, input.processingState, input.outcome, input.limit]);
@@ -161,7 +193,7 @@ export function createMessageRepository(client: Pool | PoolClient): MessageRepos
       id: string;
       serviceId: string;
     }) {
-      return client.query<MessageRow>(`${projection.replace("SELECT m.*,", "SELECT m.*,(SELECT jsonb_agg(to_jsonb(d) || jsonb_build_object('revision',d.revision::text) ORDER BY d.queued_at,d.id) FROM deliveries d WHERE d.message_id=m.id) AS snapshot_deliveries,")} WHERE m.id=$1 AND m.service_id=$2 AND ${outboundDomainAccess('m')}`, [input.id, input.serviceId]);
+      return client.query<MessageRow>(`${projectMessage("m.*,(SELECT jsonb_agg(to_jsonb(d) || jsonb_build_object('revision',d.revision::text) ORDER BY d.queued_at,d.id) FROM deliveries d WHERE d.message_id=m.id) AS snapshot_deliveries")} WHERE m.id=$1 AND m.service_id=$2 AND ${outboundDomainAccess('m')}`, [input.id, input.serviceId]);
     },
     lockAuthorizedMessage(input: {
       id: string;

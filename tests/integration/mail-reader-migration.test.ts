@@ -22,7 +22,7 @@ describe("V8 unified reader migration", () => {
       const client = await pool.connect();
       try {
         const migrations = await loadApplicationMigrations(), prior = migrations.slice(0, 7);
-        expect(migrations).toHaveLength(8);
+        expect(migrations.length).toBeGreaterThanOrEqual(8);
         await initializeApplicationSchema(client, prior, prior.map(item => item.sql).join("\n"));
         await client.query("INSERT INTO services(id,name) VALUES('svc_reader_upgrade','Reader upgrade')");
         await client.query("INSERT INTO provider_accounts(id,type,name,public_config) VALUES('pa_reader_upgrade','mock','Reader source','{}')");

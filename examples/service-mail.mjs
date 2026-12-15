@@ -47,7 +47,7 @@ export async function receiveEvents(port = 6180) {
       const body = Buffer.concat(chunks);
       if (!verifyCallback(request.headers,body,secret)) { response.writeHead(401).end(); return; }
       const event = JSON.parse(body.toString("utf8"));
-      if (typeof event.id !== "string" || request.headers["x-envoy-id"] !== event.id) { response.writeHead(400).end(); return; }
+      if (event.apiVersion !== "v1" || typeof event.id !== "string" || request.headers["x-envoy-id"] !== event.id) { response.writeHead(400).end(); return; }
       const destination = resolve(inbox, `${createHash("sha256").update(event.id).digest("hex")}.json`);
       temporary = `${destination}.${randomUUID()}.tmp`;
       const file = await open(temporary, "wx", 0o600);

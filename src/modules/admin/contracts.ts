@@ -211,6 +211,7 @@ export type AttachmentTaskDto = {
 export type AttachmentObservationDto = { status: string; count: number; last_observed_at: Timestamp | null };
 /** Explicit read contracts; generic table/form helpers do not define persistence contracts. */
 export type AdminData = {
+  pages?: Record<string, import("@/lib/admin-browse").AdminPage>;
   configuration?: ScanPolicy;
   tasks?: AttachmentTaskDto[];
   observations?: AttachmentObservationDto[];

@@ -46,3 +46,9 @@ export const serviceCredentials = pgTable("service_credentials", {
   unique("service_credentials_key_hash_key").on(table.keyHash),
   check("service_credentials_status_check", sql`status = ANY (ARRAY['active'::text, 'revoked'::text])`),
 ]);
+
+export const adminSessions = pgTable("admin_sessions", {
+  id: text().primaryKey().notNull(),
+  subject: text().notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true, mode: 'string' }).notNull(),
+});

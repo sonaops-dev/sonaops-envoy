@@ -6,15 +6,15 @@ export interface CallbackRepository {
 
   recoverPausedClaim(id: string): Promise<void>;
 
-  currentDispatch(id: string, attempt: number): Promise<{
+  currentDispatch(id: string, generation: string): Promise<{
     eligible: boolean;
     url: string;
     secretCiphertext: string
   } | null>;
 
-  markDelivered(id: string, attempt: number, status: number): Promise<void>;
+  markDelivered(id: string, generation: string, status: number): Promise<void>;
 
-  recordFailure(id: string, attempt: number, failure: {
+  recordFailure(id: string, generation: string, failure: {
     dead: boolean;
     delaySeconds: number;
     message: string;
@@ -23,7 +23,7 @@ export interface CallbackRepository {
 
   enqueue(id: string, outboxId: string, availableAt?: Date): Promise<void>;
 
-  deadLetter(id: string, message: string): Promise<void>;
+  deadLetter(id: string, message: string, jobId: string): Promise<void>;
 
   terminate(id: string): Promise<boolean>;
 

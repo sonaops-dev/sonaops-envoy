@@ -1,3 +1,4 @@
+import { outboundCallbackSchema } from "@/contracts/callbacks";
 import {
   diagnosticEvidenceSchema,
   projectDiagnostic,
@@ -58,7 +59,11 @@ export function createEventsService(dependencies: Omit<OutboundDependencies, "ev
     const endpoints = (await client.events.listSubscribedEndpoints({ serviceId: serviceId, type: type })).rows;
     for (const endpoint of endpoints) {
       const id = createId("cbx");
-      const payload = { id: eventId, apiVersion: "v1", type, scope, occurredAt: event.occurredAt.toISOString(), data };
+      const payload = outboundCallbackSchema.parse({
+        id: eventId, apiVersion: "v1", type, scope, occurredAt: event.occurredAt.toISOString(),
+        data: { messageId: data.messageId, ...(scope === "recipient" ? { deliveryId: data.deliveryId } : { submissionId: data.submissionId }),
+          ...(typeof data.attemptId === "string" ? { attemptId: data.attemptId } : {}) }
+      });
       const inserted = await client.events.insertCallbackDelivery({
         id: id,
         endpointId: endpoint.id,
@@ -249,7 +254,7 @@ export function createEventsService(dependencies: Omit<OutboundDependencies, "ev
     return true;
   }
 
-  async function applyCanonicalEvent(providerAccountId: string, rawEventId: string | null, event: CanonicalEvent) {
+  async function applyCanonicalEvent(providerAccountId: string, rawEventId: string | null, event: CanonicalEvent, rawGeneration?: string) {
     if (!event.externalMessageId)
       return false;
     return dependencies.unitOfWork.run(async (client) => {
@@ -260,6 +265,10 @@ export function createEventsService(dependencies: Omit<OutboundDependencies, "ev
       if (!found)
         return false;
       await client.events.lockEventMessage({ messageId: found.message_id });
+      // Content erasure locks the message before shared raw evidence. Follow that order
+      // and recheck the receipt lease after any message-lock wait.
+      if (rawEventId && rawGeneration !== undefined && !(await client.events.lockProviderReceipt({ id: rawEventId, generation: rawGeneration })).rowCount)
+        return true;
       await client.events.lockEventSubmission({ submissionId: found.submission_id });
       await client.events.lockEventAttempt({ id: found.id });
       const rows = (await client.events.listEventRecipients({
@@ -339,35 +348,38 @@ export function createEventsService(dependencies: Omit<OutboundDependencies, "ev
       const decoded = await dependencies.providerEvents.decode(raw);
       const events = decoded.events;
       const facts = contentFreeOutboundEvents(events);
-      if (facts && !raw.normalized_events)
-        await dependencies.repositories.events.saveNormalizedFacts({ id: raw.id, factsJson: JSON.stringify(facts) });
+      if (facts && !raw.normalized_events) {
+        const saved = await dependencies.repositories.events.saveNormalizedFacts({ id: raw.id, generation: raw.claim_generation, factsJson: JSON.stringify(facts) });
+        if (!saved.rowCount) return;
+      }
       for (const item of events) {
         if (item.type === "inbound.received" && await decoded.receiveInbound())
           continue;
-        else if (!await applyCanonicalEvent(raw.provider_account_id, raw.id, item))
+        else if (!await applyCanonicalEvent(raw.provider_account_id, raw.id, item, raw.claim_generation))
           throw new Error("Provider event is waiting for its delivery attempt to be associated");
       }
       if (!facts) {
-        await dependencies.repositories.events.completeProviderEvent({ id: raw.id });
+        await dependencies.repositories.events.completeProviderEvent({ id: raw.id, generation: raw.claim_generation });
       } else {
         // Outbound normalized facts are sufficient for replay. Never retain an extra provider echo of sensitive content.
         await dependencies.unitOfWork.run(async (client) => {
-          const stored = (await client.events.lockProviderReceipt({ id: raw.id })).rows[0];
+          const stored = (await client.events.lockProviderReceipt({ id: raw.id, generation: raw.claim_generation })).rows[0];
+          if (!stored) return;
           for (const key of [stored.raw_object_key, stored.receipt_object_key])
             if (key)
               await client.events.enqueueObjectDeletion({ key: key });
-          await client.events.completeAndPurgeProviderReceipt({ id: raw.id });
+          await client.events.completeAndPurgeProviderReceipt({ id: raw.id, generation: raw.claim_generation });
         });
       }
     } catch (error) {
       const message = dependencies.providerEvents.isTerminal(error) ? "Inbound event processing was rejected." : "Provider event processing failed; durable verified receipt/facts retained for retry.";
       if (dependencies.providerEvents.isTerminal(error)) {
-        await dependencies.repositories.events.rejectInboundReceipt({ id: raw.id, message: message });
+        await dependencies.repositories.events.rejectInboundReceipt({ id: raw.id, generation: raw.claim_generation, message: message });
         return;
       }
       await dependencies.unitOfWork.run(async (client) => {
-        await client.events.deferProviderEvent({ id: raw.id, message: message });
-        if (raw.processing_attempt_count < 20)
+        const deferred = await client.events.deferProviderEvent({ id: raw.id, generation: raw.claim_generation, message: message });
+        if (deferred.rowCount && raw.processing_attempt_count < 20)
           await client.events.enqueueProviderEvent({
             outboxId: createId("out"),
             rawEventId: raw.id,

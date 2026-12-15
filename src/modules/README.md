@@ -23,3 +23,5 @@ infrastructure/ repositories and adapters
 - Preserve executed migrations. Update typed definitions, append the next ordered SQL migration and checksum, and regenerate `db/schema.sql`. Validate populated upgrades and rollback.
 
 See [the full architecture](../../docs/ARCHITECTURE.md) for ownership, permitted dependencies, transactions and verification. Run `pnpm architecture:check` before submitting changes.
+
+Content erasure belongs to `content-lifecycle`. Authenticated DELETE and retention use the same transactional erasure engine. It tombstones retained content, removes caller headers/metadata/tags and unshared attachment references, erases callback payloads, and records object deletion intents. Physical object deletion runs after the erasure transaction commits. Identity owns authorization and has no content erasure implementation.

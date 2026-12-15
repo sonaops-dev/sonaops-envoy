@@ -2,18 +2,18 @@
 
 # Business mail architecture
 
-Read `docs/ARCHITECTURE.md` and `docs/API.md` for the final domain-permission contract. For transport diagnostics, versioned reads, observation revisions and privacy normalization, read `docs/MAIL_DIAGNOSTICS.md`; finite wire schemas are under `docs/contracts/`. For inbound source facts and MIME provenance, read `docs/INBOUND_DOCUMENTS.md`; for all visual reading and automatic source recovery, read `docs/MAIL_READER.md`. Envoy owns business Service identities, rotating Service Keys, domain sending/receiving grants and one unified callback per Service. Business APPs, exact mailbox purposes, templates and APP dispatch belong to callers.
+Read `docs/ARCHITECTURE.md` and `docs/API.md` for the final domain-permission contract. For transport diagnostics, Service API reads, observation revisions and privacy normalization, read `docs/MAIL_DIAGNOSTICS.md`; finite wire schemas are under `docs/contracts/`. For inbound source facts and MIME provenance, read `docs/INBOUND_DOCUMENTS.md`; for all visual reading and automatic source recovery, read `docs/MAIL_READER.md`. Envoy owns business Service identities, rotating Service Keys, domain sending/receiving grants and one unified callback per Service. Business APPs, exact mailbox purposes, templates and APP dispatch belong to callers.
 
 Envoy updates and test deployments use `main`. Merge reviewed changes into `main` before deployment; do not switch the deployment checkout to a feature branch.
 
-`service_domain_grants` is the sole business mail authorization authority. Service is the sole business identity and isolation boundary for credentials, messages, files, domain permissions, callbacks and recipient suppression rules. Every protected resource and background network operation must check ownership and current frozen domain permissions, including after storage or DNS waits at the final network boundary. Files require `X-Sending-Domain`; incoming ownership comes only from trusted envelope recipients. Suppression management is an independent Service permission, false by default. Grant changes produce durable signed `service.permissions_changed` events.
+`service_domain_bindings` is the sole business mail authorization authority. Service is the sole business identity and isolation boundary for credentials, messages, files, domain permissions, callbacks and recipient suppression rules. Every protected resource and background network operation must check ownership and current frozen domain permissions, including after storage or DNS waits at the final network boundary. Files require `X-Sending-Domain`; incoming ownership comes only from trusted envelope recipients. Suppression management is an independent Service permission, false by default. Grant changes produce durable signed `service.permissions_changed` events.
 
 Application migrations are immutable, contiguous SQL versions under `db/migrations`, with SHA-256 entries in
-`db/migrations/checksums.json`. Preserve executed V1 bytes; append changes in V2 and subsequent versions. Typed
+`db/migrations/checksums.json`. Preserve executed migration bytes; append changes in the next ordered migration. Typed
 Drizzle definitions under `src/platform/database/schema` and `pnpm db:generate` produce `db/schema.sql`, never
 rewrite migration files. `pnpm db:check` validates that snapshot and all migration checksums. Setup serializes on
 one advisory transaction lock, verifies the full catalog of the recorded version, applies missing migrations and
-checks the target snapshot atomically. A matching unjournaled V1 is adopted before V2; drift or checksum changes
+checks the target snapshot atomically. A non-empty unjournaled application schema is rejected; drift or checksum changes
 are rejected without repairs or data removal. Migration records live in `envoy_meta.migrations`, independently of
 BullMQ's official schema. Runtime health and Worker startup require the current migration checksums. Tests use
 uniquely named disposable databases derived from `TEST_DATABASE_ADMIN_URL`, never a deployment database.
@@ -54,7 +54,7 @@ Database triggers on both delivery and submission events allocate positions unde
 hold a shared head lock and advance past current-authorization filtering, including empty tails. Event occurrence
 time never controls stream position. Retain the always-present nextCursor after durable processing; 400/410 cursor
 errors provide errors.resetCursor and gaps require reconciling owned messages first. Prefix retention is 90 days.
-V2 locks event writes, backfills existing facts with local recordedAt, then installs triggers in one transaction.
+The outbound change-stream migration locks event writes, backfills existing facts with local recordedAt, then installs triggers in one transaction.
 `/events` remains a descending historical browse API and must not serve as an incremental synchronization cursor.
 Verified Resend `email.*` facts may fill an unknown attempt's actual RFC Message-ID from `data.message_id`, never from
 its opaque external email ID. The one-time `identity_confirmed` submission fact uses the existing change stream even
@@ -69,3 +69,9 @@ failure summaries are limited to 500 bytes and connections are closed. The 2-min
 For original-source recovery, shared inbound/outbound iframe rendering, short-lived reading sessions and durable
 image preparation, read `docs/MAIL_READER.md`. Both administration and business callers use this hosted reader;
 the older passive message projection remains a message fact, not a second frontend rendering implementation.
+
+# Service API contract
+
+All Service routes use `/api/v1`. Maintain one runtime schema, OpenAPI server and wire contract.
+No version aliases, redirects or runtime legacy DTO conversion are supported. All downstream clients
+reintegrate at a coordinated cutover while resource IDs, idempotency and business history remain durable.
