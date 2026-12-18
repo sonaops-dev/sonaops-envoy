@@ -6,7 +6,7 @@ export type AttachmentSnapshot = {
   sha256: string;
   objectKey: string;
   disposition: "attachment" | "inline";
-  contentId: string | null
+  contentId: string | null;
 };
 export type FileRow = {
   id: string;
@@ -19,7 +19,7 @@ export type FileRow = {
   object_key: string;
   content_purged_at: Date | null;
   created_at: Date;
-  safety: SafetyRow | null
+  safety: SafetyRow | null;
 };
 export type Task = {
   resource_id: string;
@@ -27,12 +27,30 @@ export type Task = {
   service_id: string | null;
   expected_sha256: string;
   attempt_count: number;
-  lease_token: string
+  lease_token: string;
 };
 export type SafetyRow = {
-  status: string; expected_sha256: string; scanned_sha256: string | null; policy_version: string | null;
-  attempt_count: number; reason: string | null;
+  status: string;
+  expected_sha256: string;
+  scanned_sha256: string | null;
+  policy_version: string | null;
+  attempt_count: number;
+  reason: string | null;
 };
 
+export type FileValidationCode =
+  | "FILE_SIZE_INVALID"
+  | "FILE_NAME_INVALID"
+  | "FILE_TYPE_INVALID"
+  | "FILE_DOMAIN_UNAUTHORIZED"
+  | "FILE_DOMAIN_AUTH_CHANGED"
+  | "ATTACHMENTS_TOO_LARGE";
 export class FileValidationError extends Error {
+  constructor(
+    public readonly code: FileValidationCode,
+    message: string,
+    public readonly params: Record<string, string | number> = {},
+  ) {
+    super(message);
+  }
 }

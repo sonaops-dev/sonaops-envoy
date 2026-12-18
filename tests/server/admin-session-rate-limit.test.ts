@@ -15,8 +15,12 @@ vi.mock("@/server/admin-auth", () => ({
   getAdminSession: stubs.getAdminSession,
   validAdminCredentials: stubs.validAdminCredentials,
 }));
-vi.mock("@/platform/network", () => ({ clientIpFromTrustedProxy: stubs.clientIpFromTrustedProxy }));
-vi.mock("@/platform/runtime-store", () => ({ enforceScopedRateLimit: stubs.enforceScopedRateLimit }));
+vi.mock("@/platform/network", () => ({
+  clientIpFromTrustedProxy: stubs.clientIpFromTrustedProxy,
+}));
+vi.mock("@/platform/runtime-store", () => ({
+  enforceScopedRateLimit: stubs.enforceScopedRateLimit,
+}));
 
 import { POST } from "@/app/api/admin/session/route";
 
@@ -28,14 +32,19 @@ describe("admin login rate limiting", () => {
     stubs.clientIpFromTrustedProxy.mockReturnValue("203.0.113.10");
     stubs.enforceScopedRateLimit.mockResolvedValue(false);
 
-    const response = await POST(new Request("https://envoy.example/api/admin/session", {
-      method: "POST",
-      body: JSON.stringify({ email: "operator@example.test", password: "wrong-password" }),
-      headers: { "content-type": "application/json" }
-    }));
+    const response = await POST(
+      new Request("https://envoy.example/api/admin/session", {
+        method: "POST",
+        body: JSON.stringify({
+          email: "operator@example.test",
+          password: "wrong-password",
+        }),
+        headers: { "content-type": "application/json" },
+      }),
+    );
 
     expect(response.status).toBe(429);
-    expect(await response.json()).toEqual({ title: "Too many sign-in attempts" });
+    expect(await response.json()).toEqual({ error: { code: "RATE_LIMITED" } });
     expect(response.headers.get("Retry-After")).toBe("900");
     expect(stubs.enforceScopedRateLimit).toHaveBeenCalledTimes(2);
   });
@@ -45,14 +54,19 @@ describe("admin login rate limiting", () => {
     stubs.clientIpFromTrustedProxy.mockReturnValue(undefined);
     stubs.enforceScopedRateLimit.mockResolvedValue(true);
 
-    const response = await POST(new Request("https://envoy.example/api/admin/session", {
-      method: "POST",
-      body: JSON.stringify({ email: "operator@example.test", password: "wrong-password" }),
-      headers: { "content-type": "application/json" }
-    }));
+    const response = await POST(
+      new Request("https://envoy.example/api/admin/session", {
+        method: "POST",
+        body: JSON.stringify({
+          email: "operator@example.test",
+          password: "wrong-password",
+        }),
+        headers: { "content-type": "application/json" },
+      }),
+    );
 
     expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ title: "Unauthorized" });
+    expect(await response.json()).toEqual({ error: { code: "UNAUTHORIZED" } });
     expect(stubs.enforceScopedRateLimit).toHaveBeenCalledTimes(1);
   });
 });

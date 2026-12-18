@@ -1,15 +1,46 @@
 "use client";
+
+import { useTranslations } from "next-intl";
 import { ActionButton } from "@/components/admin-console-shared";
-import { IconExclamationCircle,IconRotateLeft } from "@arco-design/web-react/icon";
-export function RetryDeliveryButton({ id, unknown }: { id: string; unknown: boolean }) {
+import {
+  IconExclamationCircle,
+  IconRotateLeft,
+} from "@arco-design/web-react/icon";
+export function RetryDeliveryButton({
+  id,
+  unknown,
+  recipient,
+}: {
+  id: string;
+  unknown: boolean;
+  recipient: string;
+}) {
+  const t = useTranslations();
   return (
     <ActionButton
-      body={{method:"POST",path:`/api/admin/deliveries/${encodeURIComponent(String(id))}/retries`,payload:{id, acknowledgeDuplicateRisk: unknown}}}
-      confirmOkText={unknown ? "Accept risk and retry" : "Retry"}
-      confirmText={unknown ? "The provider outcome is unknown. Retrying may send a duplicate. Accept the risk and continue?" : "Retry this delivery?"}
-      confirmTitle={unknown ? "Retry with duplicate risk?" : "Retry delivery?"}
+      body={{
+        method: "POST",
+        path: `/api/admin/deliveries/${encodeURIComponent(String(id))}/retries`,
+        payload: { id, acknowledgeDuplicateRisk: unknown },
+      }}
+      confirmOkText={
+        unknown ? t("outbound.acceptRiskAndRetry") : t("outbound.retry")
+      }
+      confirmText={
+        unknown
+          ? t("outbound.theProviderOutcomeIsUnknownRetryingDeliveryToMay", {
+              recipient: recipient,
+            })
+          : t("outbound.retryDeliveryTo", { recipient: recipient })
+      }
+      confirmTitle={
+        unknown
+          ? t("outbound.retryWithDuplicateRisk")
+          : t("outbound.retryDelivery")
+      }
     >
-      {unknown ? <IconExclamationCircle /> : <IconRotateLeft />}Manual retry
+      {unknown ? <IconExclamationCircle /> : <IconRotateLeft />}
+      {t("outbound.manualRetry")}
     </ActionButton>
   );
 }

@@ -23,11 +23,6 @@
   max-width: 1120px;
 }
 
-.panelContent {
-  width: 100%;
-  min-width: 0;
-}
-
 .toolbar {
   display: flex;
   align-items: center;
@@ -108,33 +103,92 @@
 }
 
 .choices :global(.arco-radio-button-inner),
-.permissionChoices :global(.arco-radio-button-inner) { padding: 8px 12px; }
+.permissionChoices :global(.arco-radio-button-inner) {
+  padding: 8px 12px;
+}
 .choices :global(.arco-radio-button)::before,
 .choices :global(.arco-radio-button)::after,
 .permissionChoices :global(.arco-radio-button)::before,
-.permissionChoices :global(.arco-radio-button)::after { display: none; }
+.permissionChoices :global(.arco-radio-button)::after {
+  display: none;
+}
 .choices :global(.arco-radio-checked),
-.permissionChoices :global(.arco-radio-checked) { border-color: rgb(var(--primary-6)); background: var(--color-primary-light-1); }
+.permissionChoices :global(.arco-radio-checked) {
+  border-color: rgb(var(--primary-6));
+  background: var(--color-primary-light-1);
+}
 
-.summary { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px 20px; }
-.summary > :first-child { flex: 1 1 300px; min-width: 0; }
-.collapseHeading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.collapseHeading > span:first-child { display: inline-flex; align-items: center; gap: 8px; }
-.secretHint { display: flex; align-items: flex-start; gap: 8px; color: var(--color-text-3); }
-.secretHint > svg { flex: none; margin-top: 4px; }
-.eventChoices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px 16px; }
-.eventChoices :global(.arco-checkbox) { display: flex; align-items: flex-start; margin: 0; line-height: 22px; }
-.eventChoices :global(.arco-checkbox-icon-hover) { flex: none; margin-top: 3px; }
-.eventChoices :global(.arco-checkbox-text) { min-width: 0; overflow-wrap: anywhere; }
+.summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+.summary > :first-child {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+.collapseHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.collapseHeading > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.secretHint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--color-text-3);
+}
+.secretHint > svg {
+  flex: none;
+  margin-top: 4px;
+}
+.eventChoices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px 16px;
+}
+.eventChoices :global(.arco-checkbox) {
+  display: flex;
+  align-items: flex-start;
+  margin: 0;
+  line-height: 22px;
+}
+.eventChoices :global(.arco-checkbox-icon-hover) {
+  flex: none;
+  margin-top: 3px;
+}
+.eventChoices :global(.arco-checkbox-text) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 
 @container admin-form (max-width: 799px) {
-  .form :global(.arco-col-md-8) { flex: 0 0 50%; max-width: 50%; width: 50%; }
+  .form :global(.arco-col-md-8) {
+    flex: 0 0 50%;
+    max-width: 50%;
+    width: 50%;
+  }
 }
 @container admin-form (max-width: 559px) {
-  .form :global(.arco-col-md-8), .form :global(.arco-col-md-12) { flex: 0 0 100%; max-width: 100%; width: 100%; }
+  .form :global(.arco-col-md-8),
+  .form :global(.arco-col-md-12) {
+    flex: 0 0 100%;
+    max-width: 100%;
+    width: 100%;
+  }
 }
 @container admin-form (max-width: 399px) {
-  .permissionChoices { grid-template-columns: minmax(0, 1fr); }
+  .permissionChoices {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .actions {
@@ -166,5 +220,159 @@
 
   .detail {
     gap: 20px;
+  }
+}
+
+/* Keep form notes, primary actions, and related metadata distinct at every width. */
+.formNotice {
+  margin-block-start: 4px;
+  line-height: 1.65;
+}
+.formActions {
+  margin-block-start: 20px;
+}
+.domainSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px 32px;
+  margin-block-end: 24px;
+}
+.domainSummaryGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.readable :global(.arco-typography),
+.section :global(.arco-typography) {
+  line-height: 1.65;
+}
+@media (max-width: 575px) {
+  .domainSummary {
+    gap: 12px 20px;
+    margin-block-end: 20px;
+  }
+  .formActions {
+    margin-block-start: 16px;
+  }
+}
+
+.resultCount {
+  flex: 0 0 auto;
+  font-size: 13px;
+  line-height: 20px;
+}
+.recovery {
+  width: 100%;
+}
+.recoveryHeading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.recoveryHeading > span:first-child {
+  font-weight: 600;
+}
+.recoveryBody {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 4px 0;
+  line-height: 1.65;
+}
+.endpointList {
+  display: grid;
+  gap: 16px;
+}
+.endpointCard {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 20px;
+  padding: 20px;
+  border: 1px solid var(--color-border-2);
+  border-radius: 8px;
+  background: var(--color-bg-2);
+}
+.endpointHeader,
+.endpointFooter {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+}
+.endpointIdentity,
+.endpointSection {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.endpointIdentity {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.endpointSection {
+  gap: 8px;
+}
+.endpointLabel {
+  font-size: 12px;
+  line-height: 18px;
+}
+.endpointUrl {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.eventTokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
+.eventToken {
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--color-fill-2);
+  color: var(--color-text-2);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.endpointFooter {
+  align-items: center;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border-2);
+}
+.endpointStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 28px;
+}
+.endpointStats > span {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+@media (max-width: 575px) {
+  .endpointCard {
+    padding: 16px;
+    gap: 16px;
+  }
+  .endpointFooter {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .endpointFooter .actions {
+    width: 100%;
   }
 }

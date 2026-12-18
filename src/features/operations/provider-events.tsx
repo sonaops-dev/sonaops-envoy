@@ -1,36 +1,161 @@
 "use client";
-import { ActionButton,type Data,DataTable,date,JsonPreview,StatusTag,TableCard,value } from "@/components/admin-console-shared";
+
+import { useTranslations } from "next-intl";
+import {
+  ActionButton,
+  type Data,
+  DataTable,
+  date,
+  JsonPreview,
+  StatusTag,
+  TableCard,
+  value,
+} from "@/components/admin-console-shared";
 import styles from "@/components/admin-views.module.css";
-import { Space,Typography } from "@arco-design/web-react";
+import { Space, Typography } from "@arco-design/web-react";
 import { IconRotateLeft } from "@arco-design/web-react/icon";
-import { eventLabel } from "@/features/outbound/diagnostic-presentation";
+import { eventKey } from "@/features/outbound/diagnostic-presentation";
 export function Events({ data }: { data: Data }) {
+  const t = useTranslations();
   return (
     <Space direction="vertical" size="large" className={styles.stack}>
-      <TableCard title="Raw provider events">
-        <DataTable pagination={false} searchable={false}
-          data={(data.rawEvents ?? [])}
+      <TableCard title={t("operations.rawProviderEvents")}>
+        <DataTable
+          pagination={false}
+          searchable={false}
+          data={data.rawEvents ?? []}
           minWidth="980px"
           columns={[
-            { title: "Native type", render: (_, event) => <Typography.Text code>{value(event, "native_type")}</Typography.Text> },
-            { title: "Account", render: (_, event) => <Space size="mini"><Typography.Text>{value(event, "account")}</Typography.Text><Typography.Text type="secondary">({value(event, "type")})</Typography.Text></Space> },
-            { title: "Provider event ID", render: (_, event) => <Typography.Text code>{value(event, "provider_event_id")}</Typography.Text> },
-            { title: "Verification", render: (_, event) => <StatusTag>{event.signature_valid && event.replay_valid ? "Verified" : "Rejected"}</StatusTag> },
-            { title: "Received", render: (_, event) => date(event.received_at) },
-            { title: "Processing", render: (_, event) => event.terminated_at ? <StatusTag>Terminated</StatusTag> : event.processing_error ? <Typography.Text type="error">{value(event, "processing_error")}</Typography.Text> : <StatusTag>{event.processed_at ? "Processed" : "Pending"}</StatusTag> },
-            { title: "Action", render: (_, event) => <Space>{!event.terminated_at && !event.content_purged_at ? <ActionButton body={{method:"POST",path:`/api/admin/provider-events/${encodeURIComponent(String(event.id))}/replays`,payload:{id: event.id}}}><IconRotateLeft />Replay</ActionButton> : null}{!event.terminated_at && Number(event.processing_attempt_count)>=20 && !event.processed_at ? <ActionButton danger body={{method:"POST",path:`/api/admin/provider-events/${encodeURIComponent(String(event.id))}/termination`,payload:{id:event.id}}} confirmText="Permanently stop this exhausted receipt? Unfinished copies are rejected and retention may remove content. Successful copies are preserved.">Terminate recovery</ActionButton> : null}</Space> },
+            {
+              title: t("operations.nativeType"),
+              render: (_, event) => (
+                <Typography.Text code>
+                  {value(event, "native_type")}
+                </Typography.Text>
+              ),
+            },
+            {
+              title: t("operations.account"),
+              render: (_, event) => (
+                <Space size="mini">
+                  <Typography.Text>{value(event, "account")}</Typography.Text>
+                  <Typography.Text type="secondary">
+                    ({value(event, "type")})
+                  </Typography.Text>
+                </Space>
+              ),
+            },
+            {
+              title: t("operations.providerEventID"),
+              render: (_, event) => (
+                <Typography.Text code>
+                  {value(event, "provider_event_id")}
+                </Typography.Text>
+              ),
+            },
+            {
+              title: t("operations.verification"),
+              render: (_, event) => (
+                <StatusTag>
+                  {event.signature_valid && event.replay_valid
+                    ? "verified"
+                    : "rejected"}
+                </StatusTag>
+              ),
+            },
+            {
+              title: t("operations.receivedAt"),
+              render: (_, event) => date(event.received_at),
+            },
+            {
+              title: t("operations.processing"),
+              render: (_, event) =>
+                event.terminated_at ? (
+                  <StatusTag>{"terminated"}</StatusTag>
+                ) : event.processing_error ? (
+                  <Typography.Text type="error">
+                    {value(event, "processing_error")}
+                  </Typography.Text>
+                ) : (
+                  <StatusTag>
+                    {event.processed_at ? "processed" : "pending"}
+                  </StatusTag>
+                ),
+            },
+            {
+              title: t("operations.action"),
+              render: (_, event) => (
+                <Space>
+                  {!event.terminated_at && !event.content_purged_at ? (
+                    <ActionButton
+                      body={{
+                        method: "POST",
+                        path: `/api/admin/provider-events/${encodeURIComponent(String(event.id))}/replays`,
+                        payload: { id: event.id },
+                      }}
+                    >
+                      <IconRotateLeft />
+                      {t("operations.replay")}
+                    </ActionButton>
+                  ) : null}
+                  {!event.terminated_at &&
+                  Number(event.processing_attempt_count) >= 20 &&
+                  !event.processed_at ? (
+                    <ActionButton
+                      danger
+                      body={{
+                        method: "POST",
+                        path: `/api/admin/provider-events/${encodeURIComponent(String(event.id))}/termination`,
+                        payload: { id: event.id },
+                      }}
+                      confirmText={t(
+                        "operations.permanentlyStopThisExhaustedReceiptUnfinishedCopiesAreRejected",
+                      )}
+                    >
+                      {t("operations.terminateRecovery")}
+                    </ActionButton>
+                  ) : null}
+                </Space>
+              ),
+            },
           ]}
         />
       </TableCard>
-      <TableCard title="Canonical delivery events">
-        <DataTable pagination={false} searchable={false}
-          data={(data.canonicalEvents ?? [])}
+      <TableCard title={t("operations.canonicalDeliveryEvents")}>
+        <DataTable
+          pagination={false}
+          searchable={false}
+          data={data.canonicalEvents ?? []}
           minWidth="900px"
           columns={[
-            { title: "Type", render: (_, event) => <Typography.Text>{eventLabel(value(event, "event_type"))}</Typography.Text> },
-            { title: "Scope / recipient", render: (_, event) => `${value(event, "scope")} / ${value(event, "recipient_email") || "Entire submission"}` },
-            { title: "Occurred", render: (_, event) => date(event.occurred_at) },
-            { title: "Canonical payload", render: (_, event) => <JsonPreview data={event.canonical_payload} title="Canonical event payload" /> },
+            {
+              title: t("operations.type"),
+              render: (_, event) => (
+                <Typography.Text>
+                  {eventKey(value(event, "event_type"))
+                    ? t(eventKey(value(event, "event_type"))!)
+                    : value(event, "event_type")}
+                </Typography.Text>
+              ),
+            },
+            {
+              title: t("operations.scopeRecipient"),
+              render: (_, event) =>
+                `${value(event, "scope")} / ${value(event, "recipient_email") || t("operations.entireSubmission")}`,
+            },
+            {
+              title: t("operations.occurred"),
+              render: (_, event) => date(event.occurred_at),
+            },
+            {
+              title: t("operations.canonicalPayload"),
+              render: (_, event) => (
+                <JsonPreview
+                  data={event.canonical_payload}
+                  title={t("operations.canonicalEventPayload")}
+                />
+              ),
+            },
           ]}
         />
       </TableCard>

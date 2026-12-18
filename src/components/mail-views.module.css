@@ -151,12 +151,28 @@
   height: clamp(360px, 55vh, 620px);
 }
 
-.fileInput { width: 100%; min-width: 0; font: inherit; }
-.fileInput::file-selector-button { margin-right: 12px; padding: 8px 12px; border: 1px solid var(--color-border-2); background: var(--color-fill-2); color: var(--color-text-1); font: inherit; cursor: pointer; }
+.fileInput {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+}
+.fileInput::file-selector-button {
+  margin-right: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border-2);
+  background: var(--color-fill-2);
+  color: var(--color-text-1);
+  font: inherit;
+  cursor: pointer;
+}
 
 @container panel (max-width: 799px) {
-  .filterGrid { grid-template-columns: minmax(0, 1fr) minmax(160px, 220px); }
-  .filterActions { grid-column: 1 / -1; }
+  .filterGrid {
+    grid-template-columns: minmax(0, 1fr) minmax(160px, 220px);
+  }
+  .filterActions {
+    grid-column: 1 / -1;
+  }
 }
 
 @container workspace (max-width: 1099px) {
@@ -179,5 +195,85 @@
     grid-column: auto;
   }
 
-  .previewFrame { height: 400px; }
+  .previewFrame {
+    height: 400px;
+  }
+}
+
+.mobileDeliveries {
+  display: none;
+}
+.deliverySummary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--color-border-2);
+  overflow-wrap: anywhere;
+}
+@container panel (max-width: 559px) {
+  .desktopDeliveries {
+    display: none;
+  }
+  .mobileDeliveries {
+    display: block;
+  }
+}
+
+.recentList {
+  display: flex;
+  flex-direction: column;
+}
+.recentItem {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px 24px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--color-border-2);
+}
+.recentItem:first-child {
+  padding-top: 0;
+}
+.recentItem:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.recentMain {
+  display: flex;
+  flex: 1 1 220px;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+.recentSubject {
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.recentRecipient,
+.recentAdvice {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.recentMeta {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+.recentEmpty {
+  padding: 16px 0;
+}
+@container panel (max-width: 559px) {
+  .recentItem {
+    flex-wrap: wrap;
+  }
+  .recentMeta {
+    align-items: center;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
 }

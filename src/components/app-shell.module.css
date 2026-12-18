@@ -52,6 +52,12 @@
   padding: 0;
   align-items: center;
   justify-content: center;
+  background: transparent !important;
+}
+
+.accountTrigger:focus-visible {
+  outline: 2px solid rgb(var(--primary-6));
+  outline-offset: 3px;
 }
 
 .healthTrigger {
@@ -66,7 +72,48 @@
 }
 
 .accountPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   overflow-wrap: anywhere;
+}
+
+.accountIdentity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.accountDetails {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.accountDetails span {
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+
+.accountLanguage {
+  display: grid;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border-2);
+}
+
+.accountLanguage label {
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+
+.signOutButton {
+  justify-content: flex-start;
+  border-top: 1px solid var(--color-border-2);
+  border-radius: 0;
+  padding-top: 12px;
+  height: auto;
 }
 
 .workspace {
@@ -168,7 +215,10 @@
     white-space: nowrap;
   }
 
-  .brand :global(.envoy-logo) { gap: 8px; font-size: 18px; }
+  .brand :global(.envoy-logo) {
+    gap: 8px;
+    font-size: 18px;
+  }
 
   .body {
     padding: 16px;
@@ -188,7 +238,10 @@
     padding: 0 6px;
   }
 
-  .healthTrigger :global(.arco-badge-status-dot) { width: 8px; height: 8px; }
+  .healthTrigger :global(.arco-badge-status-dot) {
+    width: 8px;
+    height: 8px;
+  }
 
   .mobileTrigger :global(.arco-icon) {
     font-size: 18px;

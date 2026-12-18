@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
+import createNextIntlPlugin from "next-intl/plugin";
 
-const nextConfig: NextConfig = {
-  output: "standalone",
-};
+const nextConfig: NextConfig = { output: "standalone" };
 
-export default nextConfig;
+export default createNextIntlPlugin({
+  experimental: { createMessagesDeclaration: "./messages/en-US.json" },
+})(nextConfig);

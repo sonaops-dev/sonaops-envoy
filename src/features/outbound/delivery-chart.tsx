@@ -1,12 +1,27 @@
 "use client";
 
+import { useTranslations, useLocale } from "next-intl";
+
 import styles from "@/components/dashboard.module.css";
-import { LocalTime,useLocalTime } from "@/components/local-time";
+import { LocalTime, useLocalTime } from "@/components/local-time";
 import { PageHeader } from "@/components/page-header";
-import { SetupChecklist,type SetupState } from "@/features/operations/setup-checklist";
+import {
+  SetupChecklist,
+  type SetupState,
+} from "@/features/operations/setup-checklist";
 import { EmailTable } from "@/features/outbound/email-table";
 import type { EmailRecord } from "@/lib/types";
-import { Link as ArcoLink,Badge,Card,Empty,List,Space,Statistic,Tooltip,Typography } from "@arco-design/web-react";
+import {
+  Link as ArcoLink,
+  Badge,
+  Card,
+  Empty,
+  List,
+  Space,
+  Statistic,
+  Tooltip,
+  Typography,
+} from "@arco-design/web-react";
 import { IconArrowRight } from "@arco-design/web-react/icon";
 import { useEffect, useRef, useState } from "react";
 
@@ -17,8 +32,8 @@ export type DeliveryTrendPoint = {
 };
 
 type DashboardStats = {
-  windowStart:string;
-  windowEnd:string;
+  windowStart: string;
+  windowEnd: string;
   accepted: number;
   recipients: number;
   completedRecipients: number;
@@ -47,11 +62,12 @@ type DashboardOverviewProps = {
   setup: SetupState;
 };
 
-function ChartTimeLabel({value}:{value:string}) {
-  return useLocalTime(value,{month:"short",day:"numeric"})
+function ChartTimeLabel({ value }: { value: string }) {
+  return useLocalTime(value, { month: "short", day: "numeric" });
 }
 
 export function DeliveryChart({ data }: { data: DeliveryTrendPoint[] }) {
+  const t = useTranslations();
   const containerRef = useRef<HTMLElement>(null);
   const [{ width, height }, setSize] = useState({ width: 640, height: 240 });
 
@@ -63,30 +79,45 @@ export function DeliveryChart({ data }: { data: DeliveryTrendPoint[] }) {
       const width = Math.round(entry.contentRect.width);
       const height = Math.round(entry.contentRect.height);
       if (!width || !height) return;
-      setSize((size) => size.width === width && size.height === height ? size : { width, height });
+      setSize((size) =>
+        size.width === width && size.height === height
+          ? size
+          : { width, height },
+      );
     });
     observer.observe(container);
     return () => observer.disconnect();
   }, []);
 
-  const maximum = Math.max(4, ...data.flatMap((item) => [item.sent, item.delivered]));
+  const maximum = Math.max(
+    4,
+    ...data.flatMap((item) => [item.sent, item.delivered]),
+  );
   const plot = { top: 16, right: width - 28, bottom: height - 32, left: 48 };
   const chartHeight = plot.bottom - plot.top;
   const chartWidth = plot.right - plot.left;
-  const labelInterval = Math.max(1, Math.ceil(((data.length - 1) * 56) / chartWidth));
-  const xAt = (index: number) => (
-    data.length <= 1 ? width / 2 : plot.left + (index * chartWidth) / (data.length - 1)
+  const labelInterval = Math.max(
+    1,
+    Math.ceil(((data.length - 1) * 56) / chartWidth),
   );
-  const yAt = (value: number) => plot.bottom - Math.round((value / maximum) * chartHeight);
-  const points = (key: "sent" | "delivered") => (
-    data.map((item, index) => `${xAt(index)},${yAt(item[key])}`).join(" ")
-  );
+  const xAt = (index: number) =>
+    data.length <= 1
+      ? width / 2
+      : plot.left + (index * chartWidth) / (data.length - 1);
+  const yAt = (value: number) =>
+    plot.bottom - Math.round((value / maximum) * chartHeight);
+  const points = (key: "sent" | "delivered") =>
+    data.map((item, index) => `${xAt(index)},${yAt(item[key])}`).join(" ");
 
   return (
-    <section ref={containerRef} className={styles.chart} aria-label="Accepted and delivered messages over seven days">
+    <section
+      ref={containerRef}
+      className={styles.chart}
+      aria-label={t("outbound.acceptedAndDeliveredMessagesOverSevenDays")}
+    >
       {data.length ? (
         <svg
-          aria-label="Accepted and delivered messages over seven days"
+          aria-label={t("outbound.acceptedAndDeliveredMessagesOverSevenDays")}
           height="100%"
           role="img"
           viewBox={`0 0 ${width} ${height}`}
@@ -96,7 +127,15 @@ export function DeliveryChart({ data }: { data: DeliveryTrendPoint[] }) {
             const y = plot.bottom - chartHeight * ratio;
             return (
               <g key={ratio}>
-                <text x={plot.left - 12} y={y + 4} textAnchor="end" fill="var(--color-text-3)" fontSize="11">{Math.round(maximum * ratio)}</text>
+                <text
+                  x={plot.left - 12}
+                  y={y + 4}
+                  textAnchor="end"
+                  fill="var(--color-text-3)"
+                  fontSize="11"
+                >
+                  {Math.round(maximum * ratio)}
+                </text>
                 <line
                   stroke="var(--color-border-1)"
                   strokeWidth="1"
@@ -122,7 +161,12 @@ export function DeliveryChart({ data }: { data: DeliveryTrendPoint[] }) {
           />
           {data.map((item, index) => (
             <g key={item.label}>
-              <title>{`${item.sent} recipients queued · ${item.delivered} currently delivered, grouped by queue date`}</title>
+              <title>
+                {t(
+                  "outbound.recipientsQueuedCurrentlyDeliveredGroupedByQueueDate",
+                  { queued: item.sent, delivered: item.delivered },
+                )}
+              </title>
               <circle
                 cx={xAt(index)}
                 cy={yAt(item.delivered)}
@@ -131,7 +175,9 @@ export function DeliveryChart({ data }: { data: DeliveryTrendPoint[] }) {
                 stroke="rgb(var(--green-6))"
                 strokeWidth="1.5"
               />
-              {(index === data.length - 1 || (index % labelInterval === 0 && data.length - 1 - index >= labelInterval)) && (
+              {(index === data.length - 1 ||
+                (index % labelInterval === 0 &&
+                  data.length - 1 - index >= labelInterval)) && (
                 <text
                   fill="var(--color-text-3)"
                   fontSize="12"
@@ -139,84 +185,122 @@ export function DeliveryChart({ data }: { data: DeliveryTrendPoint[] }) {
                   x={xAt(index)}
                   y={height - 8}
                 >
-                  <ChartTimeLabel value={item.label}/>
+                  <ChartTimeLabel value={item.label} />
                 </text>
               )}
             </g>
           ))}
         </svg>
       ) : (
-        <Empty description="No delivery data is available yet." />
+        <Empty description={t("outbound.noDeliveryDataIsAvailableYet")} />
       )}
     </section>
   );
 }
 
-export function DashboardOverview({ stats, health, trend, recent, setup }: DashboardOverviewProps) {
+export function DashboardOverview({
+  stats,
+  health,
+  trend,
+  recent,
+  setup,
+}: DashboardOverviewProps) {
+  const t = useTranslations();
+  const locale = useLocale();
   const metrics = [
     {
-      label: "Messages accepted",
+      label: t("outbound.messagesAccepted"),
       value: stats.accepted,
-      extra: `${stats.recipients.toLocaleString("en-US")} recipient deliveries in the accepted-message cohort`,
+      extra: t("outbound.recipientDeliveriesInTheAcceptedMessageCohort", {
+        recipients: stats.recipients.toLocaleString(locale),
+      }),
       groupSeparator: true,
     },
     {
-      label: "Recipient delivery rate",
+      label: t("outbound.recipientDeliveryRate"),
       value: stats.deliveryRate,
-      extra: `${stats.delivered.toLocaleString("en-US")} / ${stats.completedRecipients.toLocaleString("en-US")} completed recipients · ${stats.pending.toLocaleString("en-US")} pending`,
+      extra: t("outbound.completedRecipientsPending", {
+        delivered: stats.delivered.toLocaleString(locale),
+        completed: stats.completedRecipients.toLocaleString(locale),
+        pending: stats.pending.toLocaleString(locale),
+      }),
       precision: 1,
       suffix: "%",
     },
     {
-      label: "Recipient bounce rate",
+      label: t("outbound.recipientBounceRate"),
       value: stats.bounceRate,
-      extra: `${stats.bounced.toLocaleString("en-US")} / ${stats.completedRecipients.toLocaleString("en-US")} completed recipients`,
+      extra: t("outbound.completedRecipients", {
+        bounced: stats.bounced.toLocaleString(locale),
+        completed: stats.completedRecipients.toLocaleString(locale),
+      }),
       precision: 2,
       suffix: "%",
     },
     {
-      label: "Unknown outcomes",
+      label: t("outbound.unknownOutcomes"),
       value: health.unknown,
-      extra: "Awaiting reconciliation",
+      extra: t("outbound.awaitingReconciliation"),
       groupSeparator: true,
     },
   ];
 
   const healthItems = [
     {
-      name: "Delivery worker",
-      status: health.workerAlive ? "Healthy" : "Attention",
-      detail: health.workerAlive ? "Online" : "No recent heartbeat",
+      name: t("outbound.deliveryWorker"),
+      href: "/logs",
+      status: health.workerAlive
+        ? t("outbound.healthy")
+        : t("outbound.attention"),
+      detail: health.workerAlive
+        ? t("outbound.online")
+        : t("outbound.noRecentHeartbeat"),
       healthy: health.workerAlive,
     },
     {
-      name: "Overdue work (>1 minute)",
-      status: health.outbox ? "Attention" : "Healthy",
-      detail: `${health.outbox.toLocaleString("en-US")} · oldest due ${Math.floor(health.oldestDueSeconds)}s`,
+      name: t("outbound.overdueWork1Minute"),
+      href: "/logs",
+      status: health.outbox ? t("outbound.attention") : t("outbound.healthy"),
+      detail: t("outbound.oldestDueS", {
+        count: health.outbox.toLocaleString(locale),
+        seconds: Math.floor(health.oldestDueSeconds),
+      }),
       healthy: health.outbox === 0,
     },
     {
-      name: "Outbox failures",
-      status: health.outboxFailed ? "Attention" : "Healthy",
-      detail: health.outboxFailed.toLocaleString("en-US"),
+      name: t("outbound.outboxFailures"),
+      href: "/logs",
+      status: health.outboxFailed
+        ? t("outbound.attention")
+        : t("outbound.healthy"),
+      detail: health.outboxFailed.toLocaleString(locale),
       healthy: health.outboxFailed === 0,
     },
     {
-      name: "Unknown outcomes",
-      status: health.unknown ? "Reconciling" : "Healthy",
-      detail: health.unknown.toLocaleString("en-US"),
+      name: t("outbound.unknownOutcomes"),
+      href: "/emails?status=unknown",
+      status: health.unknown
+        ? t("outbound.reconciling")
+        : t("outbound.healthy"),
+      detail: health.unknown.toLocaleString(locale),
       healthy: health.unknown === 0,
     },
     {
-      name: "Raw event processing errors",
-      status: health.rawErrors ? "Attention":"Healthy",
-      detail: health.rawErrors.toLocaleString("en-US"),
-      healthy: health.rawErrors===0,
+      name: t("outbound.rawEventProcessingErrors"),
+      href: "/events",
+      status: health.rawErrors
+        ? t("outbound.attention")
+        : t("outbound.healthy"),
+      detail: health.rawErrors.toLocaleString(locale),
+      healthy: health.rawErrors === 0,
     },
     {
-      name: "Callback dead letters",
-      status: health.deadLetters ? "Attention" : "Healthy",
-      detail: health.deadLetters.toLocaleString("en-US"),
+      name: t("outbound.callbackDeadLetters"),
+      href: "/webhooks",
+      status: health.deadLetters
+        ? t("outbound.attention")
+        : t("outbound.healthy"),
+      detail: health.deadLetters.toLocaleString(locale),
       healthy: health.deadLetters === 0,
     },
   ];
@@ -224,39 +308,98 @@ export function DashboardOverview({ stats, health, trend, recent, setup }: Dashb
   return (
     <div className="page-stack">
       <PageHeader
-        description="A clear view of your messages and the work that needs attention."
-        title="Overview"
+        description={t("outbound.aClearViewOfYourMessagesAndTheWork")}
+        title={t("outbound.overview")}
       />
       <div className={styles.metrics}>
         {metrics.map((metric) => (
           <Card key={metric.label} className={styles.metric}>
-            <Statistic groupSeparator={metric.groupSeparator} precision={metric.precision} suffix={metric.suffix} title={metric.label} value={metric.value} />
+            <Statistic
+              groupSeparator={metric.groupSeparator}
+              precision={metric.precision}
+              suffix={metric.suffix}
+              title={metric.label}
+              value={metric.value}
+            />
             <div className={styles.metricFoot}>{metric.extra}</div>
           </Card>
         ))}
       </div>
       <div className={styles.window}>
-        <Tooltip content="Daily cohorts start at 00:00 UTC. All timestamps are displayed in your browser’s timezone.">
-          <span>Reporting window: <LocalTime value={stats.windowStart}/> — <LocalTime value={stats.windowEnd}/></span>
+        <Tooltip
+          content={t("outbound.dailyCohortsStartAt0000UTCAllTimestamps")}
+        >
+          <span>
+            {t("outbound.reportingWindow")}{" "}
+            <LocalTime value={stats.windowStart} /> —{" "}
+            <LocalTime value={stats.windowEnd} />
+          </span>
         </Tooltip>
       </div>
       <div className={styles.overview}>
-        <Card className={styles.trendCard} title="Recipient delivery cohorts by queue date" extra={<Space wrap size="medium"><Badge color="arcoblue" text="Recipients queued"/><Badge color="green" text="Currently delivered"/></Space>}>
-          <Typography.Paragraph className={styles.trendDescription} type="secondary">Daily queued cohorts · delivered counts update as events arrive</Typography.Paragraph>
+        <Card
+          className={styles.trendCard}
+          title={t("outbound.recipientDeliveryCohortsByQueueDate")}
+          extra={
+            <Space wrap size="medium">
+              <Badge color="arcoblue" text={t("outbound.recipientsQueued")} />
+              <Badge color="green" text={t("outbound.currentlyDelivered")} />
+            </Space>
+          }
+        >
+          <Typography.Paragraph
+            className={styles.trendDescription}
+            type="secondary"
+          >
+            {t(
+              "outbound.dailyQueuedCohortsDeliveredCountsUpdateAsEventsArrive",
+            )}
+          </Typography.Paragraph>
           <DeliveryChart data={trend} />
         </Card>
-        <Card title="Pipeline health" extra={<Badge status={healthItems.every(item=>item.healthy) ? "success" : "warning"} text={healthItems.every(item=>item.healthy) ? "Healthy" : "Attention"}/> }>
+        <Card
+          title={t("outbound.pipelineHealth")}
+          extra={
+            <Badge
+              status={
+                healthItems.every((item) => item.healthy)
+                  ? "success"
+                  : "warning"
+              }
+              text={
+                healthItems.every((item) => item.healthy)
+                  ? t("outbound.healthy")
+                  : t("outbound.attention")
+              }
+            />
+          }
+        >
           <List bordered={false} size="small">
-            {healthItems.map(item => <List.Item key={item.name}>
-              <div className={styles.healthRow}>
-                <div><ArcoLink href={item.name.includes("Raw") ? "/events" : item.name.includes("Callback") ? "/webhooks" : item.name.includes("Unknown") ? "/emails?status=unknown" : "/logs"}>{item.name}</ArcoLink><div className={styles.healthDetail}>{item.detail}</div></div>
-                <Badge status={item.healthy ? "success" : "warning"} text={item.status}/>
-              </div>
-            </List.Item>)}
+            {healthItems.map((item) => (
+              <List.Item key={item.name}>
+                <div className={styles.healthRow}>
+                  <div>
+                    <ArcoLink href={item.href}>{item.name}</ArcoLink>
+                    <div className={styles.healthDetail}>{item.detail}</div>
+                  </div>
+                  <Badge
+                    status={item.healthy ? "success" : "warning"}
+                    text={item.status}
+                  />
+                </div>
+              </List.Item>
+            ))}
           </List>
         </Card>
       </div>
-      <Card title="Recent messages" extra={<ArcoLink href="/emails" icon={<IconArrowRight aria-hidden="true" />}>View all</ArcoLink>}>
+      <Card
+        title={t("outbound.recentMessages")}
+        extra={
+          <ArcoLink href="/emails" icon={<IconArrowRight aria-hidden="true" />}>
+            {t("outbound.viewAll")}
+          </ArcoLink>
+        }
+      >
         <EmailTable compact records={recent} variant="embedded" />
       </Card>
       <SetupChecklist state={setup} />

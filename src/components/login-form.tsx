@@ -1,6 +1,8 @@
 "use client";
 
-import { Alert,Button,Form,Input,Space } from "@arco-design/web-react";
+import { useTranslations } from "next-intl";
+
+import { Alert, Button, Form, Input, Space } from "@arco-design/web-react";
 import { IconUser } from "@arco-design/web-react/icon";
 import { useState } from "react";
 
@@ -23,6 +25,7 @@ export function localRedirect(next?: string, origin = window.location.origin) {
 }
 
 export function LoginForm({ next }: { next?: string }) {
+  const t = useTranslations();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -34,21 +37,26 @@ export function LoginForm({ next }: { next?: string }) {
       const response = await fetch("/api/admin/session", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: values.email, password: values.password }),
+        body: JSON.stringify({
+          email: values.email,
+          password: values.password,
+        }),
       });
 
       if (!response.ok) {
         setError(
           response.status === 429
-            ? "Too many sign-in attempts. Try again in a few minutes."
-            : "The email or password is incorrect.",
+            ? t("errors.RATE_LIMITED")
+            : response.status >= 500
+              ? t("errors.AUTH_UNAVAILABLE")
+              : t("common.theEmailOrPasswordIsIncorrect"),
         );
         return;
       }
 
       window.location.href = localRedirect(next);
     } catch {
-      setError("Unable to sign in right now. Try again in a moment.");
+      setError(t("common.unableToSignInRightNowTryAgainIn"));
     } finally {
       setPending(false);
     }
@@ -63,20 +71,27 @@ export function LoginForm({ next }: { next?: string }) {
     >
       <Form.Item
         field="email"
-        label="Email"
+        label={t("common.email")}
         rules={[
-          { required: true, message: "Enter your administrator email." },
-          { type: "email", message: "Enter a valid email address." },
+          { required: true, message: t("common.enterYourAdministratorEmail") },
+          { type: "email", message: t("common.enterAValidEmailAddress") },
         ]}
       >
-        <Input autoComplete="username" placeholder="name@company.com" type="email" />
+        <Input
+          autoComplete="username"
+          placeholder="name@company.com"
+          type="email"
+        />
       </Form.Item>
       <Form.Item
         field="password"
-        label="Password"
-        rules={[{ required: true, message: "Enter your password." }]}
+        label={t("common.password")}
+        rules={[{ required: true, message: t("common.enterYourPassword") }]}
       >
-        <Input.Password autoComplete="current-password" placeholder="Enter your password" />
+        <Input.Password
+          autoComplete="current-password"
+          placeholder={t("common.passwordPlaceholder")}
+        />
       </Form.Item>
       <Space direction="vertical" size="medium" style={{ width: "100%" }}>
         {error && <Alert content={error} showIcon type="error" />}
@@ -87,7 +102,7 @@ export function LoginForm({ next }: { next?: string }) {
           long
           type="primary"
         >
-          Sign in
+          {t("common.signIn")}
         </Button>
       </Space>
     </Form>
