@@ -806,6 +806,7 @@
     "noFixedExpiry": "No fixed expiry",
     "status": "Status",
     "actions": "Actions",
+    "issueReaderKey": "Issue reading-session-only key",
     "issueReplacement": "Issue replacement",
     "revokeKey": "Revoke key?",
     "revoke": "Revoke",

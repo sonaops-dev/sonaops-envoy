@@ -250,3 +250,33 @@ export async function getRequestDiagnostic(requestId: string, serviceId: string)
     problem: problem ? { ...problem, diagnostic: projectDiagnostic(problem.diagnostic) } : null
   } : null;
 }
+
+/** A single authorized snapshot. Never load message content or display names for polling. */
+export async function readMessageObservation(serviceId: string, messageId: string) {
+  const { rows } = await query(`SELECT m.reference_id, m.content_purged_at,
+      m.sender_snapshot->>'fromEmail' AS sender,
+      d.id AS delivery_id, d.message_id, d.recipient_email, d.recipient_role, d.revision::text AS revision,
+      d.current_submission_id, d.current_attempt_id, d.lifecycle_status, d.accepted_at, d.delivered_at,
+      d.diagnostic, d.retry_disposition
+    FROM messages m JOIN deliveries d ON d.message_id=m.id
+    WHERE m.service_id=$1 AND m.id=$2 AND ${outboundDomainAccess("m")} ORDER BY d.id`, [serviceId, messageId]);
+  if (!rows.length) return null;
+  const message = rows[0];
+  const recipients = (role: string) => rows.filter(row => row.recipient_role === role)
+    .map(row => ({ email: row.recipient_email }));
+  return {
+    id: message.message_id, referenceId: message.reference_id, contentPurgedAt: message.content_purged_at,
+    from: { email: message.sender }, to: recipients("to"), cc: recipients("cc"), bcc: recipients("bcc"),
+    deliveries: rows.map(row => ({
+      ...projectDeliverySnapshot({ ...row, id: row.delivery_id }), recipient: row.recipient_email
+    }))
+  };
+}
+
+/** A miss is not evidence that a concurrent submission cannot commit. */
+export async function readMessageReceipt(serviceId: string, key: string) {
+  const { rows } = await query(`SELECT m.id, m.reference_id AS "referenceId", m.accepted_at AS "acceptedAt",
+      m.recipient_count AS "recipientCount", m.request_id AS "requestId"
+    FROM messages m WHERE m.service_id=$1 AND m.idempotency_key=$2 AND ${outboundDomainAccess("m")}`, [serviceId, key]);
+  return rows[0] ?? null;
+}

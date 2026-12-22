@@ -491,20 +491,20 @@ function Credentials({
   const t = useTranslations();
   const action = useAction();
   const [key, setKey] = useState("");
-  async function issue(id?: string) {
+  async function issue(id?: string, scope: "service" | "reader" = "service") {
     if (key) {
       Modal.confirm({
         title: t("identity.replaceTheDisplayedKey"),
         content: t("identity.theCurrentKeyCannotBeShownAgainSaveIt"),
         okText: t("identity.continue"),
         cancelText: t("identity.cancel"),
-        onOk: () => performIssue(id),
+        onOk: () => performIssue(id, scope),
       });
       return;
     }
-    await performIssue(id);
+    await performIssue(id, scope);
   }
-  async function performIssue(id?: string) {
+  async function performIssue(id: string | undefined, scope: "service" | "reader") {
     try {
       setKey("");
       const result = record(
@@ -518,7 +518,7 @@ function Credentials({
             : {
                 method: "POST",
                 path: `/api/admin/services/${encodeURIComponent(String(service.id))}/credentials`,
-                payload: { serviceId: service.id },
+                payload: { serviceId: service.id, scope },
               },
         ),
       );
@@ -567,6 +567,13 @@ function Credentials({
         >
           {t("identity.issueKey")}
         </Button>
+        <Button
+          disabled={service.status !== "active"}
+          loading={action.pending}
+          onClick={() => void issue(undefined, "reader")}
+        >
+          {t("identity.issueReaderKey")}
+        </Button>
         {key && <Secret value={key} />}
         <Notice notice={action.notice} />
         <DataTable
@@ -575,11 +582,7 @@ function Credentials({
           columns={[
             {
               title: t("identity.keyID"),
-              render: (_, credential) => (
-                <Typography.Text code>
-                  {value(credential, "id")}
-                </Typography.Text>
-              ),
+              render: (_, credential) => <Typography.Text code>{value(credential, "id")}</Typography.Text>,
             },
             {
               title: t("identity.prefix"),
@@ -592,16 +595,12 @@ function Credentials({
             {
               title: t("identity.lastUsed"),
               render: (_, credential) =>
-                credential.last_used_at
-                  ? date(credential.last_used_at)
-                  : t("identity.never"),
+                credential.last_used_at ? date(credential.last_used_at) : t("identity.never"),
             },
             {
               title: t("identity.validUntil"),
               render: (_, credential) =>
-                credential.valid_to
-                  ? date(credential.valid_to)
-                  : t("identity.noFixedExpiry"),
+                credential.valid_to ? date(credential.valid_to) : t("identity.noFixedExpiry"),
             },
             {
               title: t("identity.status"),
@@ -624,10 +623,7 @@ function Credentials({
                     disabled={
                       service.status !== "active" ||
                       credential.status !== "active" ||
-                      Boolean(
-                        credential.valid_to &&
-                        Date.parse(String(credential.valid_to)) <= Date.now(),
-                      )
+                      Boolean(credential.valid_to && Date.parse(String(credential.valid_to)) <= Date.now())
                     }
                     loading={action.pending}
                     onClick={() => void issue(value(credential, "id"))}
@@ -644,9 +640,7 @@ function Credentials({
                       }}
                       confirmTitle={t("identity.revokeKey")}
                       confirmOkText={t("identity.revoke")}
-                      confirmText={t(
-                        "identity.thisKeyWillStopWorkingImmediatelyOtherKeysAnd",
-                      )}
+                      confirmText={t("identity.thisKeyWillStopWorkingImmediatelyOtherKeysAnd")}
                     >
                       {t("identity.revoke")}
                     </ActionButton>

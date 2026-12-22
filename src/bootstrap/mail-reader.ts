@@ -8,20 +8,29 @@ import { fetchDocumentImage } from "@/platform/mail-media";
 import { readerCache } from "@/modules/mail-reader/infrastructure/cache.repository";
 
 export const mailReader = createReaderService({
+  remoteImages: process.env.MAIL_READER_REMOTE_IMAGES === "true",
   cache: readerCache,
-  readSource: target => target.kind === "INBOUND" ? readInboundReaderSource(target.id, target.serviceId) : readOutboundReaderSource(target.id, target.serviceId),
-  digest: bytes => createHash("sha256").update(bytes).digest("hex"),
-  seal: grant => Buffer.from(JSON.stringify(sealSecret(grant, "mail-reader-capability", 2))).toString("base64url"),
-  open: token => {
+  readSource: (target) =>
+    target.kind === "INBOUND"
+      ? readInboundReaderSource(target.id, target.serviceId)
+      : readOutboundReaderSource(target.id, target.serviceId),
+  digest: (bytes) => createHash("sha256").update(bytes).digest("hex"),
+  seal: (grant) => Buffer.from(JSON.stringify(sealSecret(grant, "mail-reader-capability", 2))).toString("base64url"),
+  open: (token) => {
     if (token.length > 4096 || !/^[A-Za-z0-9_-]+$/.test(token)) throw new Error("Invalid reading capability");
-    return openSecret<ReaderGrant>(JSON.parse(Buffer.from(token, "base64url").toString("utf8")), "mail-reader-capability", 2);
+    return openSecret<ReaderGrant>(
+      JSON.parse(Buffer.from(token, "base64url").toString("utf8")),
+      "mail-reader-capability",
+      2,
+    );
   },
   randomId: () => randomBytes(16).toString("hex"),
   now: Date.now,
   readAttachment,
-  fetchImage: (url, authorize) => fetchDocumentImage(url, authorize, undefined, 10_000, {
-    maximumBytes: 20_000_000,
-    accept: "image/avif,image/svg+xml,image/*;q=0.9",
-    allowCompression: true
-  }),
+  fetchImage: (url, authorize) =>
+    fetchDocumentImage(url, authorize, undefined, 10_000, {
+      maximumBytes: 20_000_000,
+      accept: "image/avif,image/svg+xml,image/*;q=0.9",
+      allowCompression: true,
+    }),
 });

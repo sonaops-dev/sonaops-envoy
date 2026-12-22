@@ -26,7 +26,15 @@ export function createManagementRepository(client?: PoolClient): ManagementRepos
       return client ? client.query<RepositoryRows.RecordAuditRow>("INSERT INTO audit_logs(actor,action,resource_type,resource_id,details) VALUES ($1,$2,$3,$4,$5)", [input.actor, input.action, input.resourceType, input.resourceId, input.details]) : query<RepositoryRows.RecordAuditRow>("INSERT INTO audit_logs(actor,action,resource_type,resource_id,details) VALUES ($1,$2,$3,$4,$5)", [input.actor, input.action, input.resourceType, input.resourceId, input.details]);
     },
     lockActiveCredential(input: { id: string }) {
-      return client ? client.query<RepositoryRows.LockActiveCredentialRow>("SELECT c.service_id FROM service_credentials c JOIN services s ON s.id=c.service_id WHERE c.id=$1 AND c.status='active' AND s.status='active' AND (c.valid_to IS NULL OR c.valid_to>now()) FOR UPDATE OF c,s", [input.id]) : query<RepositoryRows.LockActiveCredentialRow>("SELECT c.service_id FROM service_credentials c JOIN services s ON s.id=c.service_id WHERE c.id=$1 AND c.status='active' AND s.status='active' AND (c.valid_to IS NULL OR c.valid_to>now()) FOR UPDATE OF c,s", [input.id]);
+      return client
+        ? client.query<RepositoryRows.LockActiveCredentialRow>(
+            "SELECT c.service_id,c.key_prefix FROM service_credentials c JOIN services s ON s.id=c.service_id WHERE c.id=$1 AND c.status='active' AND s.status='active' AND (c.valid_to IS NULL OR c.valid_to>now()) FOR UPDATE OF c,s",
+            [input.id],
+          )
+        : query<RepositoryRows.LockActiveCredentialRow>(
+            "SELECT c.service_id,c.key_prefix FROM service_credentials c JOIN services s ON s.id=c.service_id WHERE c.id=$1 AND c.status='active' AND s.status='active' AND (c.valid_to IS NULL OR c.valid_to>now()) FOR UPDATE OF c,s",
+            [input.id],
+          );
     },
     limitCredentialOverlap(input: { id: string }) {
       return client ? client.query<RepositoryRows.LimitCredentialOverlapRow>("UPDATE service_credentials SET valid_to=LEAST(COALESCE(valid_to,now()+interval '24 hours'),now()+interval '24 hours') WHERE id=$1 RETURNING valid_to", [input.id]) : query<RepositoryRows.LimitCredentialOverlapRow>("UPDATE service_credentials SET valid_to=LEAST(COALESCE(valid_to,now()+interval '24 hours'),now()+interval '24 hours') WHERE id=$1 RETURNING valid_to", [input.id]);

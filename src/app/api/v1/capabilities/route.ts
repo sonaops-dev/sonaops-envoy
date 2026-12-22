@@ -6,7 +6,8 @@ import { serviceRoute } from "@/server/service-api";
 
 export const GET = serviceRoute(async (_request, identity) => {
   return Response.json({
-    apiVersion: "v1", service: { id: identity.serviceId, name: identity.serviceName },
+    apiVersion: "v1",
+    service: { id: identity.serviceId, name: identity.serviceName },
     limits: {
       recipientsPerMessage: 50,
       contentBytesPerPart: MAX_CONTENT_BYTES,
@@ -15,7 +16,7 @@ export const GET = serviceRoute(async (_request, identity) => {
       attachmentsPerMessage: 20,
       attachmentBytesPerMessage: MAX_ATTACHMENT_BYTES,
       metadataEntries: 20,
-      requestsPerMinute: identity.rateLimitPerMinute
+      requestsPerMinute: identity.rateLimitPerMinute,
     },
     features: {
       nativeFrom: true,
@@ -28,7 +29,7 @@ export const GET = serviceRoute(async (_request, identity) => {
       inlineAttachments: true,
       scheduling: false,
       inboundAttachments: true,
-      unknownOutcomeResolution: "best_effort_with_manual_review"
+      unknownOutcomeResolution: "best_effort_with_manual_review",
     },
     content: { ownership: "caller", formats: ["text/plain", "text/html"], requiresRenderedContent: true },
     mail: await discoverMail(identity),
@@ -37,8 +38,21 @@ export const GET = serviceRoute(async (_request, identity) => {
       processing: "asynchronous",
       mode: scanPolicy().mode,
       policyVersion: scanPolicy().version,
-      runtimeAvailability: "unknown"
+      runtimeAvailability: "unknown",
     },
-    resources: ["messages", "deliveries", "events", "requests", "files", "inbound-messages", "inbound-changes", "outbound-changes", "suppressions", "capabilities"],
+    resources: [
+      "messages",
+      "message-receipt",
+      "message-observation",
+      "deliveries",
+      "events",
+      "requests",
+      "files",
+      "inbound-messages",
+      "inbound-changes",
+      "outbound-changes",
+      "suppressions",
+      "capabilities",
+    ],
   });
 });

@@ -87,9 +87,10 @@ presentation and are excluded; only Envoy's nonce-bound native `/mail-reader/run
 
 CID references bind an exact same-message attachment Content-ID, retaining case and rejecting ambiguous matches.
 Embedded images, HTTPS/HTTP images, `srcset`, CSS `url()` and legacy background attributes are resolved into the same
-resource graph. All remote images, including 1×1 images, load by default; privacy/tracking classification does not
-suppress them. Native PNG/JPEG/GIF/WebP/AVIF/SVG bytes are preserved; animated images are not flattened. Remote
-font/style references are retained as CSS presentation dependencies. Images are limited to 20 MB each and the
+resource graph. By default the compiler excludes external images, including tracking pixels, before scheduling
+any fetch. Explicitly opting in with `MAIL_READER_REMOTE_IMAGES=true` enables proxy retrieval regardless of size
+and can disclose the time of preparation to senders. The policy participates in the source fingerprint.
+The frame blocks remote fonts and stylesheets. Native PNG/JPEG/GIF/WebP/AVIF/SVG bytes are preserved. Images are limited to 20 MB each and the
 prepared image cache to 100 MB per document; source and resource budgets are operational bounds, not hidden
 privacy policies. Remote HTTP has a bounded timeout, redirect/DNS checks and bounded gzip/deflate/Brotli decoding.
 

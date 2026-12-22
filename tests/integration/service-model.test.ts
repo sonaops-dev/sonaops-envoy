@@ -4,6 +4,8 @@ import { createDomain, toggleDomain } from "@/modules/channels/public";
 import { createService, discoverMail, issueServiceCredential, rotateServiceCredential, toggleService, updateService, type ServiceIdentity } from "@/modules/identity/public";
 import { acceptMessage, getMessage, prepareSubmission } from "@/modules/outbound/public";
 import { addSuppression, createSuppression, listSuppressions, removeSuppression } from "@/modules/suppressions/public";
+import { GET as capabilities } from "@/app/api/v1/capabilities/route";
+import { POST as readingSession } from "@/app/api/v1/messages/[id]/reading-session/route";
 import { authenticateService } from "@/server/auth";
 import { sealSecret } from "@/platform/crypto/envelope";
 import { db, query } from "@/platform/database";
@@ -192,6 +194,25 @@ describe("Service domain bindings", () => {
     const queued = await message(a, d);
     const submission = (await query<{ id: string }>("SELECT id FROM submissions WHERE message_id=$1", [queued.id])).rows[0].id;
     const key = await issueServiceCredential(a.serviceId, "test");
+    const reader = await issueServiceCredential(a.serviceId, "test", "reader");
+    const rotated = await rotateServiceCredential(reader.id, "test");
+    for (const { key } of [reader, rotated]) {
+      expect(await authenticate(key)).toMatchObject({ scope: "reader", serviceId: a.serviceId });
+      const headers = { authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+      expect((await capabilities(new Request("https://envoy.test/api/v1/capabilities", { headers }))).status).toBe(403);
+      expect(
+        (
+          await readingSession(
+            new Request("https://envoy.test/api/v1/messages/missing/reading-session", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ recipient: "missing@example.org" }),
+            }),
+            { params: Promise.resolve({ id: "missing" }) },
+          )
+        ).status,
+      ).toBe(404);
+    }
     const revision = (await query<{ configuration_revision: number }>("SELECT configuration_revision FROM services WHERE id=$1", [a.serviceId])).rows[0].configuration_revision;
     await toggleService(a.serviceId, false, "test");
     expect(await authenticate(a.key)).toBeNull();

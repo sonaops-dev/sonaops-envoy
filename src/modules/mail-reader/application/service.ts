@@ -25,6 +25,7 @@ export interface ReaderCachePort {
 }
 
 export interface ReaderDependencies {
+  remoteImages?: boolean;
   cache: ReaderCachePort;
 
   readSource(target: ReaderTarget): Promise<ReaderSource | null>;
@@ -39,8 +40,13 @@ export interface ReaderDependencies {
 
   now(): number;
 
-  readAttachment(kind: "inbound" | "outbound", id: string, serviceId: string | undefined, parentId: string | undefined): Promise<{
-    bytes: Uint8Array
+  readAttachment(
+    kind: "inbound" | "outbound",
+    id: string,
+    serviceId: string | undefined,
+    parentId: string | undefined,
+  ): Promise<{
+    bytes: Uint8Array;
   } | null>;
 
   fetchImage(url: string, authorize: () => Promise<void>): Promise<Uint8Array>;
@@ -52,7 +58,8 @@ export const MAX_READER_IMAGE_BYTES = 20_000_000;
 
 export function createReaderService(deps: ReaderDependencies) {
   let activePreparations = 0;
-  const revision = (source: ReaderSource) => deps.digest(Buffer.from(readerSourceFingerprint(source)));
+  const revision = (source: ReaderSource) =>
+    deps.digest(Buffer.from(readerSourceFingerprint(source, deps.remoteImages)));
 
   async function source(target: ReaderTarget, expected?: string) {
     let record: ReaderSource | null;
@@ -84,7 +91,7 @@ export function createReaderService(deps: ReaderDependencies) {
 
   async function fetchResource(target: ReaderResourceTarget): Promise<ReaderBytes> {
     const record = await source(target, target.revision),
-      resource = compileReader(record).resources.find(item => item.id === target.resourceId);
+      resource = compileReader(record, deps.remoteImages).resources.find((item) => item.id === target.resourceId);
     if (!resource) throw new ReaderError(404, "READING_RESOURCE_UNAVAILABLE");
     const check = async () => {
       await source(target, target.revision);
@@ -149,11 +156,18 @@ export function createReaderService(deps: ReaderDependencies) {
     async issue(target: ReaderTarget, origin: string): Promise<ReadingSession> {
       const record = await source(target), documentRevision = revision(record), channelId = deps.randomId(),
         expiresAt = deps.now() + READING_SESSION_TTL_MS;
-      await Promise.all(compileReader(record).resources.map(resource => deps.cache.enqueue({
-        ...target,
-        revision: documentRevision,
-        resourceId: resource.id
-      }, target.serviceId)));
+      await Promise.all(
+        compileReader(record, deps.remoteImages).resources.map((resource) =>
+          deps.cache.enqueue(
+            {
+              ...target,
+              revision: documentRevision,
+              resourceId: resource.id,
+            },
+            target.serviceId,
+          ),
+        ),
+      );
       const token = deps.seal({ ...target, revision: documentRevision, expiresAt, channelId });
       return {
         url: `${origin}/mail-reader/${token}`,
@@ -174,7 +188,7 @@ export function createReaderService(deps: ReaderDependencies) {
     },
     async document(token: string) {
       const current = await authorize(token);
-      return { ...current, document: compileReader(current.source) };
+      return { ...current, document: compileReader(current.source, deps.remoteImages) };
     },
     async readResource(token: string, resourceId: string) {
       const value = grant(token);
@@ -184,17 +198,19 @@ export function createReaderService(deps: ReaderDependencies) {
     },
     async status(token: string) {
       const current = await authorize(token);
-      const resources = await Promise.all(compileReader(current.source).resources.map(async item => {
-        const entry = await deps.cache.get({ ...current.grant, resourceId: item.id }, false);
-        return {
-          id: item.id,
-          state: entry?.state ?? "PENDING",
-          reasonCode: entry?.reasonCode ?? null,
-          sha256: entry?.sha256 ?? null,
-          updatedAt: entry?.updatedAt ?? null,
-          nextRetryAt: entry?.nextAttemptAt ?? null
-        };
-      }));
+      const resources = await Promise.all(
+        compileReader(current.source, deps.remoteImages).resources.map(async (item) => {
+          const entry = await deps.cache.get({ ...current.grant, resourceId: item.id }, false);
+          return {
+            id: item.id,
+            state: entry?.state ?? "PENDING",
+            reasonCode: entry?.reasonCode ?? null,
+            sha256: entry?.sha256 ?? null,
+            updatedAt: entry?.updatedAt ?? null,
+            nextRetryAt: entry?.nextAttemptAt ?? null,
+          };
+        }),
+      );
       const total = resources.length, ready = resources.filter(item => item.state === "READY").length,
         failed = resources.filter(item => item.state === "UNAVAILABLE").length, active = total - ready - failed;
       const delays = resources.filter(item => !["READY", "UNAVAILABLE"].includes(item.state)).map(item => item.state === "RETRY_WAIT" && item.nextRetryAt ? Date.parse(item.nextRetryAt) - deps.now() : 5000);

@@ -10,6 +10,8 @@ import { applyCanonicalEvent, processRawProviderEvent } from "@/modules/outbound
 import { prepareSubmission, markAccepted, markUnknown, markDeterminateFailure, markReconciled } from "@/modules/outbound/public";
 import { providerRegistry } from "@/integrations/providers/registry";
 import { ingestProviderWebhook } from "@/modules/inbound/public";
+import { GET as observationApi } from "@/app/api/v1/messages/[id]/observation/route";
+import { GET as receiptApi } from "@/app/api/v1/message-receipt/route";
 import { GET as messageApi } from "@/app/api/v1/messages/[id]/route";
 import { GET as capabilitiesApi } from "@/app/api/v1/capabilities/route";
 import { objectStore } from "@/platform/storage/object-store";
@@ -73,6 +75,24 @@ describe("sensitive content and sending deadline", () => {
     await markAccepted(prepared.attemptId, crypto.randomUUID(), { submitted_body: secret });
     const delivery = (await getMessage(row.id, identity.serviceId))!.deliveries[0];
     const detail = await (await messageApi(request(), { params: Promise.resolve({ id: row.id }) })).json();
+    const observation = await (await observationApi(request(), { params: Promise.resolve({ id: row.id }) })).json();
+    expect(observation).toMatchObject({
+      id: row.id,
+      from: { email: expect.any(String) },
+      to: [{ email: expect.any(String) }],
+      deliveries: [{ lifecycle: "accepted", revision: expect.any(String) }],
+    });
+    for (const field of ["html", "text", "subject", "attachments", "metadata"])
+      expect(observation).not.toHaveProperty(field);
+    const lookup = (key: string) => {
+      const headers = request().headers;
+      headers.set("Idempotency-Key", key);
+      return receiptApi(new Request("http://localhost/api/v1/message-receipt", { headers }));
+    };
+    const receipt = await lookup(row.key);
+    expect(receipt.headers.get("X-Request-ID")).toBeTruthy();
+    expect(await receipt.json()).toMatchObject({ id: row.id, recipientCount: 1 });
+    expect((await lookup(crypto.randomUUID())).status).toBe(404);
     expect(detail).toMatchObject({ outcome: "pending", html: null, text: null, subject: "[Sensitive content]", metadata: {}, tags: {}, headers: {}, attachments: [], contentPolicy: "sensitive", deliveries: [{ lifecycle: "accepted", acceptedAt: expect.any(String), deliveredAt: null }] });
     expect(JSON.stringify(detail)).not.toContain(secret);
     expect(JSON.stringify(await getDeliveryDetail(delivery.id))).not.toContain(secret);

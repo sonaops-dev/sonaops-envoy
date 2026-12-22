@@ -1,4 +1,4 @@
-import type { ServiceIdentity } from '../contracts';
+import { READER_KEY_PREFIX, type ServiceIdentity } from "../contracts";
 
 export type AuthenticatedCredential = {
   credentialId: string;
@@ -23,11 +23,15 @@ export function createServiceAuthenticator(repository: CredentialRepository, dep
     const credential = await repository.findActiveCredential(dependencies.hashKey(key));
     if (!credential) return null;
     void repository.recordUsage(credential.credentialId).catch(dependencies.reportUsageFailure);
+    // The full bearer, including scope and service binding, was authenticated by its digest.
+    const reader = key.startsWith(READER_KEY_PREFIX);
+    if (reader && !key.endsWith("." + credential.serviceId)) return null;
     return {
+      scope: reader ? "reader" : "service",
       serviceId: credential.serviceId,
       serviceName: credential.serviceName,
-      suppressionManagement: credential.suppressionManagement,
-      rateLimitPerMinute: dependencies.requestsPerMinute
+      suppressionManagement: !reader && credential.suppressionManagement,
+      rateLimitPerMinute: dependencies.requestsPerMinute,
     };
   };
 }

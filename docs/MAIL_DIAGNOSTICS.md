@@ -1,5 +1,9 @@
 # Canonical mail diagnostics and observation ownership
 
+An HTTP 202 records execution acceptance and queued transport. Provider acceptance and delivery require
+recipient evidence. Use the response X-Request-ID for authorized request diagnostics. A recovered receipt
+identifies the original request separately from the lookup request. Never expose the idempotency key.
+
 Envoy owns transport observations, provider adaptation, recipient protection and its own submission/reconciliation workflow. Callers own business execution status, expiration, credentials and decisions to start a new business send. Administrative UI only presents authorized observations and explicitly authorized actions. A diagnostic query never unblocks a recipient or authorizes another submission.
 
 ## One diagnostic and one complete delivery snapshot

@@ -11,7 +11,18 @@ const digest=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex"
 let source:ReaderSource|null,now:number;
 const target={kind:"INBOUND" as const,id:"inb_1",serviceId:"svc_1"};
 const cache={get:vi.fn(),enqueue:vi.fn(),claim:vi.fn(),store:vi.fn(),fail:vi.fn(),retryFailed:vi.fn()};
-const deps:ReaderDependencies={cache,readSource:vi.fn(async()=>source),digest,seal:value=>Buffer.from(JSON.stringify(value)).toString("base64url"),open:token=>JSON.parse(Buffer.from(token,"base64url").toString()),randomId:()=>"a".repeat(32),now:()=>now,readAttachment:vi.fn(),fetchImage:vi.fn()};
+const deps: ReaderDependencies = {
+  remoteImages: true,
+  cache,
+  readSource: vi.fn(async () => source),
+  digest,
+  seal: (value) => Buffer.from(JSON.stringify(value)).toString("base64url"),
+  open: (token) => JSON.parse(Buffer.from(token, "base64url").toString()),
+  randomId: () => "a".repeat(32),
+  now: () => now,
+  readAttachment: vi.fn(),
+  fetchImage: vi.fn(),
+};
 beforeEach(()=>{
  vi.clearAllMocks();now=1_000_000;source={kind:"INBOUND",id:"inb_1",serviceId:"svc_1",html:'<html><head><style>.x{--brand:#123;color:var(--brand);background:url(https://image.test/bg.svg)}@media(max-width:600px){.x{width:100%}}</style></head><body><table><tr><td><img src="cid:logo" width="100" height="40"><img src="https://image.test/one.gif" width="1" height="1"></td></tr></table></body></html>',text:"Independent",attachments:[{id:"attachment_1",contentId:"<logo>",contentType:"image/png",size:png.length,sha256:digest(png)}]};
  cache.get.mockResolvedValue(null);cache.enqueue.mockResolvedValue(undefined);cache.claim.mockResolvedValue({token:"lease",serviceId:"svc_1"});cache.store.mockResolvedValue(true);cache.fail.mockResolvedValue(undefined);cache.retryFailed.mockResolvedValue(1);
@@ -20,11 +31,23 @@ beforeEach(()=>{
 const tokenOf=(url:string)=>url.split("/").at(-1)!;
 describe("unified hosted mail reader",()=>{
  it("preserves original CSS/size/table layout and resolves CID, remote, one-pixel and CSS resources through one manifest",()=>{
-  const result=compileReader(source!);expect(result.html).toContain("--brand:#123");expect(result.html).toContain("var(--brand)");expect(result.html).toContain("@media");expect(result.html).toContain('width="100" height="40"');expect(result.resources).toHaveLength(3);expect(result.resources.map(r=>r.kind)).toEqual(["REMOTE","CID","REMOTE"]);
+  expect(compileReader(source!).resources.map((r) => r.kind)).toEqual(["CID"]);
+  const result = compileReader(source!, true);
+  expect(result.html).toContain("--brand:#123");
+  expect(result.html).toContain("var(--brand)");
+  expect(result.html).toContain("@media");
+  expect(result.html).toContain('width="100" height="40"');
+  expect(result.resources).toHaveLength(3);
+  expect(result.resources.map((r) => r.kind)).toEqual(["REMOTE", "CID", "REMOTE"]);
  });
  it("resolves only actual resource positions against an explicit original base and preserves literal reader-like author text",async()=>{
   source!.html='<html><head><base href="https://cdn.example.test/mail/"></head><body><p>mail-reader-resource:resource_1</p><img src="logo.png" alt="mail-reader-resource:resource_1"><div style="background:url(../bg.png);--label:mail-reader-resource:resource_1"></div></body></html>';
-  const document=compileReader(source!);expect(document.resources.map(item=>item.source)).toEqual(["https://cdn.example.test/mail/logo.png","https://cdn.example.test/bg.png"]);expect(document.html).not.toContain("<base");
+  const document = compileReader(source!, true);
+  expect(document.resources.map((item) => item.source)).toEqual([
+    "https://cdn.example.test/mail/logo.png",
+    "https://cdn.example.test/bg.png",
+  ]);
+  expect(document.html).not.toContain("<base");
   const reader=createReaderService(deps),session=await reader.issue(target,"https://envoy.test"),token=tokenOf(session.url),current=await reader.document(token),html=renderReader(current.document,token,current.grant,"https://envoy.test","nonce");
   expect(html).toContain('<p>mail-reader-resource:resource_1</p>');expect(html).toContain('alt="mail-reader-resource:resource_1"');expect(html).toContain('--label:mail-reader-resource:resource_1');
  });

@@ -4,10 +4,13 @@ export function GET(request: Request) {
     name: "Envoy Service API",
     version: "v1",
     authentication: "Bearer service credential",
-    contentOwnership: "Callers submit rendered subject, HTML, and/or plain text. Envoy does not manage business templates.",
+    contentOwnership:
+      "Callers submit rendered subject, HTML, and/or plain text. Envoy does not manage business templates.",
     openapi: `${origin}/api/v1/openapi.json`,
     resources: {
       messages: `${origin}/api/v1/messages`,
+      messageReceipt: `${origin}/api/v1/message-receipt`,
+      messageObservation: `${origin}/api/v1/messages/{id}/observation`,
       messageDiagnostic: `${origin}/api/v1/messages/{id}`,
       deliveries: `${origin}/api/v1/deliveries`,
       events: `${origin}/api/v1/events`,

@@ -38,12 +38,14 @@ export { outboundAdminReads } from "./infrastructure/admin.read-repository";
 export { sendingContent } from "./infrastructure/content-protection";
 export {
   getDelivery,
+  readMessageObservation,
+  readMessageReceipt,
   getMessageAttempts,
   getMessageEvents,
   getRequestDiagnostic,
   listDeliveries,
   listEvents,
-  publicEvent
+  publicEvent,
 } from "./infrastructure/delivery.read-repository";
 export { purgeExpiredSensitiveContent } from "./infrastructure/privacy.repository";
 export const getRetryEligibility = getDeliveryRetryEligibility;

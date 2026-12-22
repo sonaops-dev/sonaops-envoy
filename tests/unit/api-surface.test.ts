@@ -43,7 +43,7 @@ describe("single Service API contract", () => {
     });
     // The schema document endpoint is validated by this test itself.
     expect(published.sort()).toEqual(routeOperations().filter(item => item !== "GET /openapi.json").sort());
-    expect(routeOperations()).toHaveLength(32);
+    expect(routeOperations()).toHaveLength(34);
   });
 
   it("discovers resources only through the shared V1 prefix", async () => {

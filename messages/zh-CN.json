@@ -806,6 +806,7 @@
     "noFixedExpiry": "无固定期限",
     "status": "状态",
     "actions": "操作",
+    "issueReaderKey": "签发仅限阅读会话的密钥",
     "issueReplacement": "签发替换密钥",
     "revokeKey": "撤销密钥？",
     "revoke": "撤销",

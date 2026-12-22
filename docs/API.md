@@ -14,6 +14,10 @@ receiving and selects one outbound provider identity; no selected identity means
 of that identity is a separate prerequisite. A caller may directly specify any configured From address and name.
 Both API submissions and console test messages supply From, Reply-To, and category directly.
 
+A Service administrator issues credentials with an explicit `scope` of `service` or `reader`.
+Reader credentials share the Service identity, domain restrictions and quota. They permit only the two
+reading-session POST operations. Rotation preserves scope. Keep reader credentials on the trusted backend.
+
 ## Submit a mail message
 
 `POST /messages` requires JSON and an `Idempotency-Key` header.
@@ -114,6 +118,18 @@ Wait until `usage.canSend` is true before referencing its `id` as `fileId`. Unap
 `attachment`; `inline` requires a unique `contentId`, referenced in HTML as `cid:contentId`.
 
 ## Query results and diagnose failures
+
+* `GET /message-receipt` takes the original `Idempotency-Key` header. Never include the key in the URL,
+  telemetry or access logs. A hit returns id, referenceId, original requestId, acceptedAt and recipientCount.
+  An inaccessible or absent receipt yields 404 `RECEIPT_UNAVAILABLE`. A concurrent commit can still appear.
+* `GET /messages/{id}/observation` reads the authorized envelope addresses, referenceId, contentPurgedAt
+  and recipient delivery snapshots including decimal revision, diagnostic and retryDisposition. It omits
+  message content, display names, headers and attachment metadata. Read attempts independently.
+* A correlated POST problem with 429 `SERVICE_RATE_LIMITED` and Retry-After or 409 `FILE_NOT_READY`
+  establishes refusal before acceptance. Recheck authorization and use a bounded delay with the identical
+  request and key. Compare problem status and requestId with the response status and X-Request-ID.
+  Stop on `IDEMPOTENCY_CONFLICT`. After an ambiguous submission reconcile by key without resubmission.
+  GET errors affect observation health only.
 
 | Resource | Purpose |
 |---|---|

@@ -124,7 +124,7 @@ export interface ManagementUnitOfWork {
 }
 
 export type RecordAuditRow = never;
-export type LockActiveCredentialRow = { service_id: string };
+export type LockActiveCredentialRow = { service_id: string; key_prefix: string };
 export type LimitCredentialOverlapRow = { valid_to: Date };
 export type InsertRotatedCredentialRow = never;
 export type RecordCredentialRotationRow = never;

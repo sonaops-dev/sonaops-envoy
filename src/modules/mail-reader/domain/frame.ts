@@ -44,7 +44,7 @@ export function renderReader(document: ReturnType<typeof compileReader>, token: 
     revision: grant.revision,
     expiresAt: grant.expiresAt
   }).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline' https: http:; img-src data: ${origin}; font-src data: https: http:; connect-src ${origin}; base-uri 'none'; form-action 'none'`;
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: ${origin}; font-src data:; connect-src ${origin}; base-uri 'none'; form-action 'none'`;
   const metadata = `<meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="${csp}">`;
   const script = `<script nonce="${nonce}" data-envoy-reader-config="${config}" src="${origin}/mail-reader/runtime.v2.js"></script>`;
   let output = html;

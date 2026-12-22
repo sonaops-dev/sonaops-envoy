@@ -1,5 +1,15 @@
 # Unified V1 release
 
+## Mail rollout
+
+Drain submitting clients and retain pending keys, receipts and feed cursors. Deploy the API and reader
+workers together before switching consumers. Verify discovery, scoped receipt lookup, lightweight observations
+and the rate-limit problem response. Issue a reader-only credential for the existing Service and pin its
+origin in the admin backend. Keep the execution credential separate. Remote images default to disabled.
+Set `MAIL_READER_REMOTE_IMAGES=true` consistently on web and workers only after evaluating tracking exposure.
+Policy changes invalidate reader fingerprints. Resume after checking both feeds and existing unknowns.
+This contract change requires no additional database migration.
+
 This release requires every downstream service to integrate the current V1 contract. The seven
 previous V2 diagnostic endpoints are removed. V1 discovery, OpenAPI, resource locations and callbacks
 describe one contract. Existing service identities, message IDs, delivery/attempt facts, idempotency

@@ -60,7 +60,10 @@ export async function readJson(request: Request, optional = false, maximum = MAX
   }
 }
 
-export function serviceRoute<T = unknown>(handler: (request: Request, identity: ServiceIdentity, context: T) => Promise<Response>) {
+export function serviceRoute<T = unknown>(
+  handler: (request: Request, identity: ServiceIdentity, context: T) => Promise<Response>,
+  access: "service" | "reading-session" = "service",
+) {
   return async (request: Request, context?: T) => {
     const requestId = createId("req");
     requestIds.set(request, requestId);
@@ -84,19 +87,45 @@ export function serviceRoute<T = unknown>(handler: (request: Request, identity: 
         headers.set("RateLimit-Reset", String(seconds));
         if (!rate.allowed) {
           headers.set("Retry-After", String(seconds));
-          response = apiProblem("Rate limit exceeded", 429, "Service request quota exceeded.");
+          response = apiProblem(
+            "Rate limit exceeded",
+            429,
+            "Service request quota exceeded.",
+            undefined,
+            "SERVICE_RATE_LIMITED",
+          );
+        } else if (identity.scope === "reader" && access !== "reading-session") {
+          response = apiProblem("Forbidden", 403, "Reading sessions only.", undefined, "CREDENTIAL_SCOPE_DENIED");
         } else response = await handler(request, identity, context as T);
       }
     } catch (error) {
-      if (error instanceof AttachmentUseError) response = apiProblem("Attachment unavailable", 409, error.reasonCode, undefined, error.code);
+      if (error instanceof AttachmentUseError)
+        response = apiProblem("Attachment unavailable", 409, error.reasonCode, undefined, error.code);
       else if (error instanceof BodyTooLargeError) response = apiProblem("Payload too large", 413, error.message);
       else if (error instanceof FileValidationError) response = apiProblem("Invalid attachment", 422, error.message);
-      else if (error instanceof RequestBodyError) response = apiProblem(error.status === 413 ? "Payload too large" : error.status === 415 ? "Unsupported media type" : "Invalid JSON", error.status, error.message);
-      else if (error instanceof DuplicateRiskError || error instanceof IdempotencyConflictError) response = apiProblem("Conflict", 409, error.message, undefined, error instanceof DuplicateRiskError ? "DUPLICATE_RISK_ACKNOWLEDGEMENT_REQUIRED" : "IDEMPOTENCY_CONFLICT");
-      else if (error instanceof MessageValidationError) response = apiProblem("Validation failed", 422, error.issues.join(" "), undefined, error.code);
+      else if (error instanceof RequestBodyError)
+        response = apiProblem(
+          error.status === 413 ? "Payload too large" : error.status === 415 ? "Unsupported media type" : "Invalid JSON",
+          error.status,
+          error.message,
+        );
+      else if (error instanceof DuplicateRiskError || error instanceof IdempotencyConflictError)
+        response = apiProblem(
+          "Conflict",
+          409,
+          error.message,
+          undefined,
+          error instanceof DuplicateRiskError ? "DUPLICATE_RISK_ACKNOWLEDGEMENT_REQUIRED" : "IDEMPOTENCY_CONFLICT",
+        );
+      else if (error instanceof MessageValidationError)
+        response = apiProblem("Validation failed", 422, error.issues.join(" "), undefined, error.code);
       else {
         console.error("Service API failed", { requestId, error });
-        response = apiProblem("Service unavailable", 503, "The request could not be completed. Retry with the same idempotency key when applicable.");
+        response = apiProblem(
+          "Service unavailable",
+          503,
+          "The request could not be completed. Retry with the same idempotency key when applicable.",
+        );
       }
     }
     if (response.status >= 400) {
@@ -105,19 +134,23 @@ export function serviceRoute<T = unknown>(handler: (request: Request, identity: 
         type: "about:blank",
         title: "Request failed",
         detail: content.title ?? "Request failed",
-        code: "REQUEST_FAILED", ...content,
+        code: "REQUEST_FAILED",
+        ...content,
         diagnostic: projectDiagnostic(content.diagnostic),
         status: response.status,
-        requestId
+        requestId,
       };
       details = { problem };
       response = Response.json(problem, {
         status: response.status,
-        headers: { ...Object.fromEntries(response.headers), "content-type": "application/problem+json" }
+        headers: { ...Object.fromEntries(response.headers), "content-type": "application/problem+json" },
       });
     }
     if (response.status === 202 && request.method === "POST" && new URL(request.url).pathname === "/api/v1/messages") {
-      const accepted = await response.clone().json().catch(() => ({}));
+      const accepted = await response
+        .clone()
+        .json()
+        .catch(() => ({}));
       messageId = typeof accepted.id === "string" ? accepted.id : null;
     }
     headers.forEach((value, key) => response.headers.set(key, value));
@@ -130,7 +163,7 @@ export function serviceRoute<T = unknown>(handler: (request: Request, identity: 
       actor,
       serviceId,
       messageId,
-      details
+      details,
     });
     return response;
   };
