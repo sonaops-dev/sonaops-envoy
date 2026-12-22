@@ -1,9 +1,23 @@
-# Envoy
+# Sonaops Envoy
 
-Envoy is a provider-neutral email control plane and delivery data plane for internal services. Business
+Sonaops Envoy (Envoy) is a provider-neutral email control plane and delivery data plane for internal services. Business
 services submit native From, To, Cc, Bcc, Reply-To, subject, final HTML/plain text, headers, and attachments. Envoy enforces sender authorization and owns provider
 routing, credentials, delivery state, inbound mail, suppressions, and canonical callbacks. Business content definitions,
 localization, and rendering remain in the calling service.
+
+## Repository and deployment
+
+The package and Compose project are named `sonaops-envoy`. Clone the repository for local development
+into any directory. The production guides use `/data/sonaops-envoy`.
+
+```bash
+git clone https://github.com/sonaops-dev/sonaops-envoy.git
+cd sonaops-envoy
+```
+
+For an existing installation, follow the one-time Compose cutover before starting the renamed project
+([English](docs/DEPLOYMENT.md#compose-cutover) · [中文](docs/DEPLOYMENT.zh-CN.md#compose-项目切换)).
+The service identifier remains `envoy`. Existing API clients, callback headers and `ENVOY_*` settings stay unchanged.
 
 ## Architecture
 

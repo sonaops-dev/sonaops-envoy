@@ -21,6 +21,9 @@ records, encryption keys and retained object ownership remain authoritative.
 
 ## Deployment configuration
 
+Before replacing an installation using the previous Compose project name, follow the
+[Compose cutover](DEPLOYMENT.md#compose-cutover) to prevent overlapping Workers and port conflicts.
+
 Use the tracked docker-compose.yml directly. All three processes load one .env.production and use
 the same DATABASE_URL. Keep the existing file during upgrades. New installations create it from
 .env.example. Local development uses .env.local from the same template.

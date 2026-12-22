@@ -1,5 +1,9 @@
 {
-  "name": "envoy",
+  "name": "sonaops-envoy",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sonaops-dev/sonaops-envoy.git"
+  },
   "version": "0.1.0",
   "private": true,
   "engines": {

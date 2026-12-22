@@ -1,4 +1,5 @@
 import { getLocale, getTranslations } from "next-intl/server";
+import { PRODUCT_NAME } from "@/lib/product";
 import type { Metadata } from "next";
 import "@arco-design/web-react/dist/css/arco.css";
 import "./globals.css";
@@ -9,8 +10,8 @@ export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
   return {
     title: {
-      default: "Envoy",
-      template: "%s · Envoy",
+      default: PRODUCT_NAME,
+      template: `%s · ${PRODUCT_NAME}`,
     },
     description: t("pages.aUnifiedEmailDeliveryControlPlaneForEveryService"),
   };

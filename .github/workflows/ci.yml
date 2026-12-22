@@ -59,13 +59,20 @@ jobs:
       - run: pnpm test:unit
       - run: pnpm test
       - run: pnpm build
+      - name: Validate production Compose configuration
+        if: matrix.postgres == 16
+        run: |
+          config_dir=$(mktemp -d)
+          cp docker-compose.yml "$config_dir/"
+          cp .env.example "$config_dir/.env.production"
+          docker compose -f "$config_dir/docker-compose.yml" config --quiet
       - name: Build production image
         if: matrix.postgres == 16
-        run: docker build -t envoy:ci .
+        run: docker build -t sonaops-envoy:ci .
       - name: Verify runtime commands in the final image
         if: matrix.postgres == 16
         run: >-
           docker run --rm
           -e OBJECT_STORAGE_DRIVER=s3 -e OBJECT_STORAGE_BUCKET=envoy-ci
           -e OBJECT_STORAGE_REGION=us-east-1
-          envoy:ci node scripts/check-runtime-image.mjs
+          sonaops-envoy:ci node scripts/check-runtime-image.mjs

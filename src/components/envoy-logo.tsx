@@ -2,10 +2,11 @@
 
 import { Typography } from "@arco-design/web-react";
 import Image from "next/image";
+import { PRODUCT_NAME } from "@/lib/product";
 
-export function EnvoyLogo({ compact = false }: { compact?: boolean }) {
+export function EnvoyLogo({ fullName = false }: { fullName?: boolean }) {
   return (
-    <span aria-label="Envoy" className="envoy-logo">
+    <span aria-label={PRODUCT_NAME} className="envoy-logo">
       <Image
         alt=""
         aria-hidden="true"
@@ -14,7 +15,9 @@ export function EnvoyLogo({ compact = false }: { compact?: boolean }) {
         src="/icon.svg"
         width={30}
       />
-      {!compact && <Typography.Text bold>Envoy</Typography.Text>}
+      <Typography.Text bold>
+        {fullName ? PRODUCT_NAME : "Envoy"}
+      </Typography.Text>
     </span>
   );
 }

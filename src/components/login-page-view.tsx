@@ -12,7 +12,7 @@ export function LoginPageView({ next }: { next?: string }) {
     <main className="login-page">
       <Card style={{ maxWidth: 420, width: "100%" }}>
         <Space direction="vertical" size="large" style={{ width: "100%" }}>
-          <EnvoyLogo />
+          <EnvoyLogo fullName />
           <Space direction="vertical" size="mini" style={{ width: "100%" }}>
             <Typography.Title
               heading={4}

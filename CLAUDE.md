@@ -1,12 +1,12 @@
 @AGENTS.md
 
-# Business mail architecture
+# Sonaops Envoy business mail architecture
 
 Read `docs/ARCHITECTURE.md` and `docs/API.md` for the final domain-permission contract. For transport diagnostics, Service API reads, observation revisions and privacy normalization, read `docs/MAIL_DIAGNOSTICS.md`; finite wire schemas are under `docs/contracts/`. For inbound source facts and MIME provenance, read `docs/INBOUND_DOCUMENTS.md`; for all visual reading and automatic source recovery, read `docs/MAIL_READER.md`. Envoy owns business Service identities, rotating Service Keys, domain sending/receiving grants and one unified callback per Service. Business APPs, exact mailbox purposes, templates and APP dispatch belong to callers.
 
 Envoy updates and test deployments use `main`. Merge reviewed changes into `main` before deployment; do not switch the deployment checkout to a feature branch.
 
-`service_domain_bindings` is the sole business mail authorization authority. Service is the sole business identity and isolation boundary for credentials, messages, files, domain permissions, callbacks and recipient suppression rules. Every protected resource and background network operation must check ownership and current frozen domain permissions, including after storage or DNS waits at the final network boundary. Files require `X-Sending-Domain`; incoming ownership comes only from trusted envelope recipients. Suppression management is an independent Service permission, false by default. Grant changes produce durable signed `service.permissions_changed` events.
+`service_domain_bindings` is the sole business mail authorization authority. Service is the sole business identity and isolation boundary for credentials, messages, files, domain permissions, callbacks and recipient suppression rules. Every protected resource and background network operation must check ownership and current frozen domain permissions, including after storage or DNS waits at the final network boundary. Files require `X-Sending-Domain`; incoming ownership comes only from trusted envelope recipients. Every active Service may manage its own recipient and list suppression rules. Global rules remain platform-managed. Grant changes produce durable signed `service.permissions_changed` events.
 
 Application migrations are immutable, contiguous SQL versions under `db/migrations`, with SHA-256 entries in
 `db/migrations/checksums.json`. Preserve executed migration bytes; append changes in the next ordered migration. Typed

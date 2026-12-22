@@ -1,6 +1,6 @@
 # Code of Conduct
 
-Envoy contributors and maintainers agree to make participation respectful, constructive, and free from harassment.
+Sonaops Envoy contributors and maintainers agree to make participation respectful, constructive, and free from harassment.
 
 ## Expected Behavior
 

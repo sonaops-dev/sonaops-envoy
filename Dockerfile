@@ -25,6 +25,9 @@ RUN mkdir -p public && pnpm build
 
 FROM base AS runtime
 
+LABEL org.opencontainers.image.title="Sonaops Envoy" \
+      org.opencontainers.image.source="https://github.com/sonaops-dev/sonaops-envoy"
+
 ENV NODE_ENV=production
 ENV TZ=UTC
 ENV HOSTNAME=0.0.0.0

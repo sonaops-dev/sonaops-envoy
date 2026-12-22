@@ -19,6 +19,6 @@ disclosure timeline with the reporter. Please allow a fix to be released before 
 
 ## Scope
 
-Report vulnerabilities in Envoy source code, the published container configuration, default deployment guidance, and
+Report vulnerabilities in Sonaops Envoy source code, the published container configuration, default deployment guidance, and
 first-party GitHub automation. Provider accounts and third-party services should be reported to their respective
 security teams when the issue is outside Envoy's control.

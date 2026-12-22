@@ -1,4 +1,4 @@
-# Contributing to Envoy
+# Contributing to Sonaops Envoy
 
 Thanks for contributing. Envoy is a self-hosted, single-instance email control plane. Keep changes small, explicit,
 and focused on reliable message delivery and operations.

@@ -1,18 +1,49 @@
-# Production Deployment
+# Sonaops Envoy production deployment
 
-This guide deploys Envoy from a server-side Git checkout using Docker Compose. Commands assume the repository is
-installed at `/data/envoy` and run as its owner, with `sudo` available for Docker commands.
+This guide deploys Sonaops Envoy from a server-side Git checkout using Docker Compose. Commands assume the repository is
+installed at `/data/sonaops-envoy` and run as its owner, with `sudo` available for Docker commands.
 The examples put `sudo` on each Docker command. Do not prefix `cd`, Git, the source check, or an entire `&&` chain
 with `sudo`: `cd` is a shell built-in, so `sudo cd` fails. If your user already has Docker access, you may omit
 `sudo` from the Docker commands only.
 
-The Compose configuration runs three services from the same application image:
+The `sonaops-envoy` Compose project runs three services on the `sonaops-envoy-network` bridge using one image.
 
 | Service | Responsibility |
 | --- | --- |
 | `web` | Next.js application, operations console, API, and provider event ingress |
 | `worker` | Delivery, event processing, callbacks, attachment scanning jobs, and background maintenance |
 | `migrate` | Ordered application schema initialization/upgrades and official BullMQ initialization |
+
+## Compose cutover
+
+Use this procedure once when moving an installation from the `envoy` Compose project. Docker treats
+`sonaops-envoy` as a separate project. Starting it alongside the old project can run two Workers
+on the same queues even if the second Web container fails to bind port 6178.
+
+1. Confirm that the reviewed release is on the new repository's `main`. Record the running revision,
+   actual project name and Compose file with `sudo docker compose ls`. Disable automated restarts and
+   deployments. Preserve the old checkout and image. Back up PostgreSQL, object storage and secrets.
+2. Stage the new checkout using step 1. Securely copy the existing production configuration into
+   `/data/sonaops-envoy/.env.production` with mode 600. Preserve the database, queue, storage prefix,
+   KEKs, domain names and ports. Remove any project name override. Check that external dependencies
+   are reachable on the new network. Validate the source and Compose configuration and build Web.
+   Do not start containers yet.
+3. Pause ingress and new submissions, drain active work and stop every old Web and Worker instance.
+   Run the following from the original production checkout with its original Compose file. Substitute
+   the actual old project name if it was overridden.
+
+```bash
+sudo docker compose -p envoy stop web worker &&
+sudo docker compose -p envoy ps -a &&
+sudo docker ps --filter publish=6178
+```
+
+4. Confirm no old Workers remain on any host and the port is free. From the new checkout run the
+   migration and startup commands in step 3, then verify step 4. Update deployment jobs, monitoring
+   and any network attachments. Resume traffic only after checking the queue and a single Worker fleet.
+5. On failure stop the new project first. Restart the old project only if the database and configuration
+   remain compatible. Otherwise keep traffic paused and follow the database recovery plan. Never use
+   `down -v` during cutover. Retire old containers only after verification.
 
 ## Requirements
 
@@ -40,8 +71,8 @@ For the coordinated V1 upgrade and the newly tracked Compose file, follow [RELEA
 ## 1. Check Out the Repository
 
 ```bash
-git clone https://github.com/realzolo/envoy.git /data/envoy &&
-cd /data/envoy
+git clone --branch main https://github.com/sonaops-dev/sonaops-envoy.git /data/sonaops-envoy &&
+cd /data/sonaops-envoy
 ```
 
 ## 2. Create Server Configuration
@@ -81,7 +112,7 @@ sudo docker compose run --rm --no-deps migrate &&
 sudo docker compose up -d --no-deps --force-recreate web worker
 ```
 
-Compose builds the shared `envoy:production` image once, runs `migrate`, and starts Web and Worker only after migration
+Compose builds the shared `sonaops-envoy:production` image once, runs `migrate`, and starts Web and Worker only after migration
 success. Setup initializes empty databases or validates and applies missing ordered application migrations, then
 initializes BullMQ through its official API. Each applied file has a SHA-256 record in `envoy_meta.migrations`.
 One transaction-scoped advisory lock serializes upgrades; full catalog comparison detects schema/comment drift before
@@ -135,7 +166,7 @@ Web and Worker processes. The unified V1 release upgrades journaled production d
 Pull the source without overwriting the server's configuration files:
 
 ```bash
-cd /data/envoy &&
+cd /data/sonaops-envoy &&
 git switch main &&
 git pull --ff-only &&
 sh scripts/check-deployment-source.sh

@@ -48,7 +48,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const key = (await params).section;
   return {
-    title: valid(key) ? (await getTranslations())(sections[key][0]) : "Envoy",
+    title: valid(key) ? (await getTranslations())(sections[key][0]) : undefined,
   };
 }
 

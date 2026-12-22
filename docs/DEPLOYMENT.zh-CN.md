@@ -1,12 +1,36 @@
-# Envoy Docker 部署
+# Sonaops Envoy Docker 部署
 
-生产服务器直接拉取源码，通过 Docker Compose 构建并运行。生产环境包含 Web、Worker 和一次性数据库迁移三个容器任务，统一加入
-`envoy-network` bridge 网络；PostgreSQL 和 R2 使用外部服务。
+Compose 项目 `sonaops-envoy` 统一使用镜像 `sonaops-envoy:production`。生产环境包含 Web、Worker 和一次性数据库迁移三个容器任务，统一加入
+`sonaops-envoy-network` bridge 网络；PostgreSQL 和 R2 使用外部服务。
 以下命令以源码目录所有者执行，示例已为每条 Docker 命令加上 `sudo`。
 `cd`、Git、源码检查脚本以及整段 `&&` 命令链前都不要加 `sudo`；`cd` 是 Shell 内置命令，`sudo cd` 会报错。
 如果当前用户已具有 Docker 权限，可以只省略 Docker 命令前的 `sudo`。
 
 现有部署升级与 Compose 文件纳入版本管理的步骤见 [RELEASE_V1.md](RELEASE_V1.md)。
+
+## Compose 项目切换
+
+旧项目 `envoy` 迁移到 `sonaops-envoy` 时执行一次。Docker 会将两者视为独立项目。
+即使新 Web 因 6178 端口冲突启动失败，新 Worker 仍可能与旧 Worker 同时消费队列。
+
+1. 确认新仓库的 `main` 已包含审核后的发布版本。用 `sudo docker compose ls` 核对旧项目名和配置文件，
+   记录运行版本，暂停自动部署和自动拉起任务。保留旧源码和镜像，备份 PostgreSQL、对象存储和密钥。
+2. 按第 2 节准备新源码。将现有生产配置安全复制到 `/data/sonaops-envoy/.env.production`，权限设为 600。
+   保持数据库、队列、对象前缀、加密密钥、域名与端口不变。清除项目名覆盖配置，检查新网络与外部依赖的连通性。
+   先检查源码和 Compose 配置并构建 Web，暂不启动容器。
+3. 暂停入口和新提交，排空在途任务，停止所有旧 Web 和 Worker。以下命令在旧生产目录使用原 Compose 文件执行。
+   如曾覆盖项目名，请将 `envoy` 改成实际旧项目名。
+
+```bash
+sudo docker compose -p envoy stop web worker &&
+sudo docker compose -p envoy ps -a &&
+sudo docker ps --filter publish=6178
+```
+
+4. 确认所有主机上的旧 Worker 均已停止、6178 端口已释放，再到新目录按第 4 节执行迁移、启动和健康检查。
+   更新部署任务、监控及外部网络连接。确认只有新 Worker 在消费、队列推进正常后再恢复流量。
+5. 若切换失败，先停新项目。仅当数据库和配置仍兼容时才可重新启动旧项目，否则保持停流并按数据库恢复方案处理。
+   切换期间禁止使用 `down -v`，验收后再退役旧容器。
 
 ## 1. 环境要求
 
@@ -29,14 +53,14 @@ sudo docker compose version
 首次部署：
 
 ```bash
-git clone https://github.com/realzolo/envoy.git /data/envoy &&
-cd /data/envoy
+git clone --branch main https://github.com/sonaops-dev/sonaops-envoy.git /data/sonaops-envoy &&
+cd /data/sonaops-envoy
 ```
 
 如果源码已经存在：
 
 ```bash
-cd /data/envoy &&
+cd /data/sonaops-envoy &&
 git switch main &&
 git pull --ff-only &&
 sh scripts/check-deployment-source.sh
@@ -97,7 +121,7 @@ curl --fail http://127.0.0.1:6178/api/health
 ## 5. 更新版本
 
 ```bash
-cd /data/envoy &&
+cd /data/sonaops-envoy &&
 git switch main &&
 git pull --ff-only &&
 sh scripts/check-deployment-source.sh &&
@@ -151,7 +175,7 @@ sudo docker compose up -d --no-deps --force-recreate web worker
 ## 7. 回滚
 
 ```bash
-cd /data/envoy &&
+cd /data/sonaops-envoy &&
 git checkout REPLACE_WITH_PREVIOUS_COMMIT &&
 source_status=$(git status --porcelain=v1 --untracked-files=all) &&
 test -z "$source_status" &&
