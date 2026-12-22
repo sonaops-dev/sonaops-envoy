@@ -1,5 +1,7 @@
 # Operations Guide
 
+[Home](../README.md) · [中文运维指南](zh-CN/operations.md)
+
 This guide covers the minimal release and recovery procedure for a self-hosted Envoy deployment. It supplements
 [deployment instructions](DEPLOYMENT.md); it does not replace provider-specific incident procedures.
 
@@ -18,7 +20,7 @@ Before tagging a release:
 Build the image, run the explicit migration task, then start Web and Worker. Check `/api/health`, Worker heartbeat,
 and an accepted test delivery. A successful API health check does not imply the Worker is running.
 
-PostgreSQL is the only queue and runtime dependency. Its `bullmq` schema must be backed up with business tables.
+Back up the PostgreSQL `bullmq` schema with business tables. Production also requires S3-compatible storage.
 Use a direct or session-pooled connection and reserve the documented connection budget before adding replicas.
 
 ## Troubleshooting
@@ -50,6 +52,35 @@ callback secret replacement, pause delivery, drain in-flight requests, update th
 Dashboard trend uses seven UTC calendar-day delivery cohorts; completed delivery rate is delivered divided by
 (delivered + bounced + failed), excluding suppressed/canceled and displaying processing work separately. Future
 scheduled Outbox work is normal; only overdue work older than one minute contributes to the backlog warning.
+
+## Unresolved callbacks
+
+For routine recovery, repair the receiver and replay eligible notifications. Use the following administrative
+procedure only when **every unfinished delivery across all Services must be terminated**.
+It does not retry notifications or establish that the receiving application processed them.
+
+1. Pause callback producers, drain in-flight requests and stop the affected Workers. Preserve incoming provider
+   events. Confirm the target database and store the inventory outside the checkout in a private directory.
+2. Preview without changing delivery state.
+
+   ```bash
+   umask 077
+   pnpm exec tsx scripts/callback-cutover.ts > "$HOME/callback-inventory.json"
+   ```
+
+3. Retain the preview as evidence. Copy its `manifest` property into a separate file. Have each Service owner
+   verify its checkpoints and retained resources. Fill each row's `resolution` with the confirmed checkpoint
+   or compensation plan. If leases or records change, repeat the preview and reconciliation.
+4. Only after approval, apply the complete reviewed manifest with the actual operator identity.
+
+   ```bash
+   pnpm exec tsx scripts/callback-cutover.ts --apply "$HOME/callback-manifest.json" --actor "$USER"
+   ```
+
+The transaction rejects missing resolutions, active deliveries or mismatched fingerprints. It audits the
+previous state, event ID, Service, fingerprint and resolution. Reapplying a completed manifest returns
+its recorded result. Payloads retain their normal retention policy. Restart producers and Workers and
+resume both change streams from durable checkpoints. Avoid replaying business side effects.
 
 ## Content cleanup
 
@@ -97,7 +128,7 @@ own public-key, SNS-topic, signing-key or Basic Auth settings. These credentials
 Event callback signing secret authenticates Envoy → your application. Neither replaces an API key.
 For Mailgun inbound routes, use the separate **Inbound route URL (JSON format)** shown in the provider account and
 configure Mailgun's JSON route format. Its full-body signature protects the SMTP recipient used for routing; the regular
-Provider webhook URL remains for Mailgun event webhooks. The legacy multipart inbound route format is rejected.
+Provider webhook URL remains for Mailgun event webhooks.
 
 Saved verification settings are encrypted and never echoed. Updating requires complete replacement settings; leaving
 the form untouched preserves the current configuration. Saving shows configured/waiting, and only an actual verified
@@ -115,17 +146,12 @@ domain uses the sole ready webhook account automatically; when several are ready
 Receive on a Service controls which Services get copies, while the domain source list controls which signed provider
 webhooks may supply them. Removing a source stops new Service copies, including unfinished receipt processing.
 
-## Authoritative schema
+## Database readiness
 
-`001_initial.sql` is the original baseline; `002_remove_inbound_provider_account.sql` removes the old single-provider
-column. `003_domain_inbound_sources.sql` adds per-domain authorized inbound sources and backfills every existing
-domain/account pair to preserve current mail routing until an operator narrows it. Run the ordered V3 upgrade before
-deploying the matching Web and Worker build. Future changes append contiguous versions and checksums. `pnpm db:generate` writes
-the typed `db/schema.sql` snapshot, and `pnpm db:check`
-verifies it and all migration checksums. Setup serializes migrations, validates the recorded catalog, applies missing
-versions and records checksums in `envoy_meta.migrations` atomically. A nonempty unjournaled application schema and any
-catalog drift are rejected without repair or deletion. BullMQ manages its independent schema. Run setup successfully
-before starting the matching Web/Worker build, whose readiness requires current migration checksums.
+Run `pnpm db:setup` before starting Web and Worker. The [database setup](ARCHITECTURE.md#database-setup)
+checks the catalog and records migration checksums atomically. Resolve drift before starting any process.
+Never delete the journal or edit executed SQL to force readiness.
+
 Observe both `/outbound-changes` and `/inbound-changes`; after a 410 or initial historyTruncated flag, reconcile known
 owned resources before adopting the returned reset cursor. A 2xx callback acknowledges durable receipt; downstream
 business processing remains the consumer's responsibility.
@@ -174,9 +200,9 @@ queries and connection budgets. Revocations and runtime authorization never depe
 
 ## Attachment safety operations
 
-See [Attachment Safety](ATTACHMENT-SAFETY.md) for the complete API, queue/fencing contract and Morph/Sonaops cutover checklist.
+See [Attachment Safety](ATTACHMENT-SAFETY.md) for the complete API, queue/fencing contract and client example.
 Envoy alone configures `CLAMAV_HOST`, `CLAMAV_PORT` (default 3310), `CLAMAV_TIMEOUT_MS` (100–30000, default 15000),
-`ATTACHMENT_SCAN_CONCURRENCY` (1–16, default 4) and `ATTACHMENT_POLICY_VERSION` (default `1`). The only mode is
+`ATTACHMENT_SCAN_CONCURRENCY` (1–16, default 4) and `ATTACHMENT_POLICY_VERSION` (default `1`).
 `CLAMAV_HOST` selects the mode: when configured, `require_clean` requires a clean result; when absent,
 `integrity_only` checks stored bytes against their size and SHA-256 before
 use, reports `verified` rather than `clean`, and does not detect malware. Never give scanner addresses/configuration
@@ -194,13 +220,12 @@ on all Web/Worker instances, then restart. Do not perform a mixed-policy rolling
 prior proofs and schedules retained bytes for processing under the new mode. Known malicious and integrity-blocked
 files remain unusable even when scanning is disabled. Accepted queued sends whose attachments are no longer
 approved fail before provider submission; after files become usable, retry only eligible determinate failures with the
-existing message retry API. Unknown/accepted/canceled submissions are not automatically replayed. No historical file is
-backfilled clean; no upgrade/adoption or historical resend path is provided.
+message retry API. Unknown, accepted and canceled submissions are never automatically replayed.
 
 Run the existing cleanup task for unreferenced uploads, quarantined files and deletion intents. Purge triggers revoke
 safety and fence late jobs atomically. A download already authorized and copied before erasure may finish; deletion
 cannot recall bytes already delivered to a caller. Backups, object-store administrators and business caches retain their
-own lifecycle responsibilities. This task has performed no production deployment, scanner setup, migration or real send.
+own lifecycle responsibilities.
 
 
 ## Sensitive-mail privacy and deadlines
@@ -211,8 +236,6 @@ Sensitive messages show a fixed placeholder in email lists and an unavailable-co
 
 
 ### Domain DNS recovery
-
-Apply ordered migration `007_domain_identity_recovery.sql` using the normal migration runner before starting updated web/worker processes. Previous migration SQL remains immutable.
 
 For stale Resend DNS, confirm the Provider Account belongs to the intended team, then use **Sync provider**. If Resend deleted/recreated the domain, synchronization resolves its current exact domain and retains local IDs and Service bindings. **Repair binding** explicitly repeats domain discovery even if the old remote ID exists. An authoritatively missing domain loses sending eligibility; its last successful DNS snapshot remains available with an error.
 

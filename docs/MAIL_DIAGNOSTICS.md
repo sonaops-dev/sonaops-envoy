@@ -46,6 +46,8 @@ Schema validation classifies an invalid recipient only from typed Zod `invalid_f
 
 Diagnostic read routes are exclusively:
 
+- `GET /api/v1/message-receipt` with the original `Idempotency-Key` header
+- `GET /api/v1/messages/{id}/observation` for recipient facts without message content
 - `GET /api/v1/messages/{id}`
 - `GET /api/v1/messages/{id}/attempts`
 - `GET /api/v1/messages/{id}/events`
@@ -63,9 +65,3 @@ fill an unknown exact attempt once, including after terminal delivery, without c
 The existing outbound feed advances once and consumers refresh that known message's attempts even when the delivery
 revision is unchanged. It creates no delivery transition or callback and is never interpreted as acceptance or delivery
 success. See [actual RFC confirmation](API.md#outbound-rfc-message-id-and-standard-replies) for scope and retention limits.
-
-## Migration and verification
-
-Forward migration 005 transforms already stored categories deterministically, marks historical detail `NOT_RECORDED`, removes old free-text diagnostic columns and adds revision/validated retry state. It does not infer missing SMTP details or perform a provider lookup. No automatic production historical refill exists. Executed migrations 001–004 remain immutable. Typed schema, SQL snapshot, checksums and strict database JSON validation must move together.
-
-Use `TEST_DATABASE_ADMIN_URL` for unique disposable test databases. Full verification covers populated V4 conversion, failed-upgrade rollback, repeated initialization, catalog/checksum drift, JSON-null rejection, revision no-op behavior, official bounce arrays, unknown classification and sensitive-event privacy. Run root `CLAUDE.md` checks with isolated PostgreSQL; never use deployment data as test fixtures.

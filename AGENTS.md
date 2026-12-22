@@ -13,3 +13,21 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Preserve executed SQL migrations byte for byte. Add the next ordered migration and checksum, update typed schema
 and regenerate `db/schema.sql`; `db:generate` must never rewrite executed SQL. Verify empty database setup,
 populated upgrades, repeated execution, checksum/catalog drift rejection and rollback in isolated databases.
+
+## Project conventions
+
+Read [the architecture](docs/ARCHITECTURE.md) and the relevant [API contract](docs/API.md).
+Use Node.js 24 and the pinned pnpm release. Follow [the contribution checks](CONTRIBUTING.md#develop-and-verify).
+Keep deployment checkouts on reviewed `main` commits. Never test against a deployment database.
+
+- Keep provider details behind adapters, SQL in repository implementations and transaction boundaries in application services.
+  Background jobs must run without Next.js dependencies. Return explicit DTOs, never credential records.
+- Enforce Service ownership and current domain authorization before protected reads and external effects.
+  Recheck deadlines and authorization after asynchronous work, immediately before transmission.
+- Preserve idempotency, event IDs, immutable acceptance facts and the distinction between queued and delivered.
+  Reconcile unknown submissions without automatic resends. Keep sensitive text out of logs, previews and diagnostics.
+- Verify signed callbacks over the exact raw body. Durably record events before acknowledgement.
+  Use independent committed cursors for inbound and outbound changes.
+- Keep Web and Worker on the same storage, encryption, attachment and reader policies.
+  Follow [operations](docs/OPERATIONS.md), [attachment safety](docs/ATTACHMENT-SAFETY.md) and
+  [hosted reading](docs/MAIL_READER.md). Preserve the [diagnostic schemas](docs/contracts/).

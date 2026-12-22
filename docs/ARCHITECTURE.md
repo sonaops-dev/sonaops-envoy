@@ -1,8 +1,10 @@
 # Application architecture
 
+[Home](../README.md) · [中文架构概览](zh-CN/contributing.md) · [Contributing](../CONTRIBUTING.md)
+
 Envoy is a modular monolith with a Next.js web application and a separate asynchronous worker. PostgreSQL is the authority for business state. The web and worker entry points compose the same framework-independent application services.
 
-The structure follows the Next.js recommendation to use a server-side data access layer with authorization and minimal DTOs, and Spring Boot's business-module organization. Next.js does not prescribe an MVC directory or an ORM. Envoy makes these boundaries explicit so that a use case can be read without reading SQL.
+Business modules expose explicit, authorized operations. Data access and provider protocols stay behind module boundaries.
 
 | Responsibility | Location | Rules |
 | --- | --- | --- |
@@ -62,7 +64,7 @@ The mailbox local part does not select a Service. Route ownership is frozen when
 Inbound also owns versioned passive reading documents, independent MIME text provenance, original-source
 reprojection and the protected image manifest. It exposes fixed resource IDs rather than an arbitrary image proxy;
 attachment safety, current full-envelope ownership and content erasure remain authoritative. See
-[INBOUND_DOCUMENTS.md](INBOUND_DOCUMENTS.md) for retained source facts and [MAIL_READER.md](MAIL_READER.md) for the sole visual reader/cache/recovery contract.
+[Inbound projections](MAIL_READER.md#passive-inbound-reading-projections) for retained source facts and [MAIL_READER.md](MAIL_READER.md) for the sole visual reader/cache/recovery contract.
 
 ### Outbound
 
@@ -100,15 +102,13 @@ Application services define the transaction boundary through `UnitOfWork<Reposit
 
 Accepting a message persists its message, recipient/submission state and Outbox intents atomically. Network requests occur outside the sending state transaction. Workers recover interrupted attempts and treat indeterminate provider acceptance as `unknown`; automatic retries must not risk duplicate delivery. Queue delivery can repeat, so handlers recheck authoritative database state and current permissions.
 
-## Ordered database upgrades
+## Database setup
 
-`db/migrations/001_initial.sql` is the original application baseline. The ordered second migration removes
-the per-domain inbound provider column while retaining existing domains, bindings and mail. Future structure
-changes append contiguous SQL versions. The
-SHA-256 manifest records each migration. `pnpm db:generate` writes a current `db/schema.sql` from typed definitions,
-native invariants and table/column descriptions; it checks exporter completeness and never modifies migration SQL.
+The [migration manifest](../db/migrations/checksums.json) records the SHA-256 digest of each ordered SQL file.
+`pnpm db:generate` produces [the schema snapshot](../db/schema.sql) from typed definitions, native invariants
+and English descriptions without modifying migration SQL.
 
-Setup runs application upgrades under a transaction-scoped advisory lock. It compares the full catalog with the
+Setup applies missing migrations under a transaction-scoped advisory lock. It compares the full catalog with the
 recorded schema, verifies recorded checksums, applies missing versions and compares the result with the current
 snapshot before committing. A nonempty application schema without a migration journal is rejected. Any failed SQL, schema drift, changed checksum or unexpected recorded version rejects the operation
 without changing business data. `envoy_meta.migrations` stores deployment checksums; BullMQ's official schema has
@@ -131,14 +131,13 @@ records. Prefix cleanup atomically advances its retained floor; clients must rec
 
 Type checking verifies DTO and application-port contracts. Unit tests cover pure policies; PostgreSQL integration tests cover constraints, rollback, concurrency, idempotency and permissions. Pipeline/recovery tests cover repeated work, interruption, reconciliation and callback retries. Clean-database tests execute the same ordered migration path used by setup/deployment, including repeated execution, checksum/catalog drift rejection and transactional rollback.
 
-## References
+## Module implementation
 
-- [Next.js data security and DAL](https://nextjs.org/docs/app/guides/data-security)
-- [Next.js backend for frontend](https://nextjs.org/docs/app/guides/backend-for-frontend)
-- [Spring Boot code structure](https://docs.spring.io/spring-boot/reference/using/structuring-your-code.html)
-- [Spring Modulith module verification](https://docs.spring.io/spring-modulith/reference/verification.html)
-- [Drizzle transactions](https://orm.drizzle.team/docs/transactions)
-- [node-postgres transactions](https://node-postgres.com/features/transactions)
+Use semantic repository methods for SQL, row locking, field mapping and constraint errors. Application services
+select the transaction boundary and return explicit DTOs. Keep credentials and database rows out of client components.
+The `content-lifecycle` module shares one erasure engine between retention and authenticated deletion. It records
+tombstones, clears headers, tags, metadata, callback content and unshared attachment references, and schedules
+physical object deletion after commit. Identity checks authorization.
 
 ## Hosted mail reader
 

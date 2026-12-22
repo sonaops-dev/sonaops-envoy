@@ -1,5 +1,7 @@
 {
   "name": "sonaops-envoy",
+  "description": "Self-hosted transactional email delivery, inbound routing and delivery tracking for multiple services.",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sonaops-dev/sonaops-envoy.git"

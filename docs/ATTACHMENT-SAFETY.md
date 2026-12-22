@@ -3,8 +3,7 @@
 Envoy owns attachment storage, optional scanning, quarantine, bounded retry/recovery and use checks for both mail directions.
 Callers own their service authorization, business size/type rules, file IDs and business operation IDs. Callers never
 connect to a scanner or pass scanner settings to Envoy. A configured `CLAMAV_HOST` selects `require_clean`; when absent,
-`integrity_only` permits size/hash-verified files without malware screening. Neither mode permits
-unchecked bytes, schema adoption or historical-clean backfill.
+`integrity_only` permits size/hash-verified files without malware screening. Both modes require verification before use.
 
 ## Upload, query, use
 
@@ -118,14 +117,9 @@ on both Web and Worker to disable scanning, or configure it on both to require c
 [Operations](OPERATIONS.md#attachment-safety-operations). All instances must switch policies together with admission and
 sending workers stopped/drained. No mixed-policy rolling deployment or automatic history resend is supported.
 
-Executed SQL migrations are immutable and changes append ordered versions with checksums. `pnpm db:setup` applies
-missing versions under a transaction lock after catalog verification. `pnpm db:generate` updates the typed
-`db/schema.sql` snapshot; `pnpm db:check` validates it and migration checksums. Setup rejects drift and preserves
-business records in future ordered upgrades. Unverified bytes are never backfilled clean.
-
 ## Minimal business flow
 
-Configure only Envoy URL, service key and an authorized business sender. The runnable
+Set `ENVOY_URL`, `ENVOY_SERVICE_KEY`, `ENVOY_MAILBOX` and `ENVOY_SENDING_DOMAIN`. Use the domain of the authorized sender. The runnable
 [attachment example](../examples/attachment-mail.mjs) implements these calls:
 
 ```bash
@@ -139,25 +133,5 @@ node examples/attachment-mail.mjs send file_example order-123 customer@example.n
 The send command uses the supplied stable operation ID for idempotency. Reuse that operation/file ID pair on retry;
 do not upload again for each polling or send attempt. `FILE_NOT_READY` is not an accepted message and never implies
 provider transmission. A successful send acceptance still means queued, not actual delivery.
-
-## Morph/Sonaops integration adjustment checklist
-
-1. **Cutover prerequisite:** implement and verify this Envoy capability, deploy it to the target environment, run its
-   worker, and verify actual target upload → pending → approved → usable plus fail-closed behavior. Under `require_clean`,
-   approved means `clean` from a real scanner; under `integrity_only`, it means `verified` by size/hash checks only. Keep the existing business checks until this
-   prerequisite is met; do not create a safety-check gap.
-2. Keep business APP/service binding, permissions and business file size/type restrictions. Replace local scanner
-   execution with private Envoy upload and durable storage of the returned `fileId` under the original operation ID.
-3. Query Envoy `usage`; show processing/usable/unavailable. Send only when `canSend` is true, download only when
-   `canDownload` is true, and handle authoritative 409 rejections after queue/policy changes. Keep operation IDs stable.
-4. Remove the business scanner client, ClamAV/network dependency, local scan queue/cron/retry tasks and their local
-   clean-result authority **after** the target capability is accepted. Remove the three business scanner settings:
-   scanner **host**, **port**, and **timeout** (using each project's actual setting names). None become Envoy request
-   fields. Envoy operators own their corresponding deployment settings and scanner lifecycle.
-5. Use service-owned reprocess endpoints only for recoverable failures, and content DELETE for the business lifecycle.
-   Never release malicious/blocked/purged content, turn a timeout into clean, or resend an unknown mail after a scan.
-6. Retain normal service isolation, mail idempotency, status/event consumption and business authorization. If Envoy
-   safety is unavailable during cutover, hold attachment use and repair Envoy; do not silently restore an unchecked
-   path. Remove scanner infrastructure from the business deployment only after those safety gates are proven.
 
 Outbound uploads require `X-Sending-Domain`, freezing the Service-authorized From domain. Files cannot be attached across domains. Removed Service-domain bindings block file metadata, reprocessing, downloads and erasure through the service API. `examples/attachment-mail.mjs` takes `ENVOY_SENDING_DOMAIN`.

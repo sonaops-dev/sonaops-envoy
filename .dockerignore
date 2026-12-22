@@ -17,4 +17,4 @@ scripts/*
 !scripts/migrate.ts
 !scripts/require-production-storage.sh
 docker-compose.yml
-README.md
+*.md

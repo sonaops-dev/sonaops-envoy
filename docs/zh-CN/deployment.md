@@ -1,0 +1,66 @@
+# 部署 Sonaops Envoy
+
+[中文首页](../../README.zh-CN.md) · [Deployment](../DEPLOYMENT.md) · [运维与恢复](operations.md)
+
+Docker Compose 项目 `sonaops-envoy` 使用同一份 `sonaops-envoy:production` 镜像，在 `sonaops-envoy-network` 网络运行 Web、Worker 和一次性数据库初始化任务。PostgreSQL 与对象存储单独部署。
+
+## 环境要求
+
+- Linux、Git、Docker Engine、Docker Compose v2、curl 和 OpenSSL。
+- PostgreSQL 14 或更高版本。使用直连或会话级连接池，Worker 的 `LISTEN` 需要稳定会话。初始化账号须可创建 schema、应用对象和 BullMQ 表。
+- 所有容器均可访问的 S3 兼容存储桶，以及由反向代理提供的公网 HTTPS 地址。
+- 开启恶意软件扫描时，准备可通过内网访问且病毒库已更新的 ClamAV 服务。
+
+## 配置
+
+使用源码目录所有者执行 Git 和文件操作。示例仅对 Docker 命令使用 `sudo`。
+
+```bash
+git clone --branch main https://github.com/sonaops-dev/sonaops-envoy.git /data/sonaops-envoy
+cd /data/sonaops-envoy
+cp .env.example .env.production
+chmod 600 .env.production
+```
+
+对照[配置模板](../../.env.example)编辑 `.env.production`。
+
+| 配置                                                                      | 要求                                                                                                         |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`                                                            | 各容器可访问的独立 PostgreSQL 数据库。容器内的回环地址指向容器自身。                                         |
+| `ENVOY_PUBLIC_URL`                                                        | 公网 HTTPS 地址。反向代理转发至 `127.0.0.1:6178`。只有可信代理会覆盖转发头时才能开启 `ENVOY_TRUST_PROXY`。   |
+| `ENVOY_ADMIN_EMAIL`、`ENVOY_ADMIN_PASSWORD`                               | 控制台管理员凭据。服务商密钥在控制台内管理。                                                                 |
+| `ENVOY_SESSION_SECRET`                                                    | 使用 `openssl rand -hex 32` 生成独立随机值。                                                                 |
+| `ENVOY_KEK_BASE64`、`ENVOY_KEK_VERSION`                                   | 首次安装时使用 `openssl rand -base64 32` 生成加密密钥，单独备份各版本密钥。                                  |
+| `OBJECT_STORAGE_DRIVER`、`OBJECT_STORAGE_BUCKET`、`OBJECT_STORAGE_REGION` | 驱动设为 `s3`。使用 R2 时区域设为 `auto`，填写账户端点。保持存储前缀稳定。                                   |
+| `OBJECT_STORAGE_ENDPOINT`                                                 | 自定义端点需设置 `OBJECT_STORE_ACCESS_KEY_ID` 和 `OBJECT_STORE_SECRET_ACCESS_KEY`。AWS S3 可使用默认凭据链。 |
+
+Web 与 Worker 必须使用相同的[附件策略](operations.md#数据保护)。不配置 `CLAMAV_HOST` 时只校验大小和摘要。远程图片默认关闭。确认可以接受追踪风险后，才能在两个进程中同时设置 `MAIL_READER_REMOTE_IMAGES=true`。
+
+## 启动与验证
+
+```bash
+sh scripts/check-deployment-source.sh &&
+sudo docker compose config --quiet &&
+sudo docker compose build web &&
+sudo docker compose run --rm --no-deps migrate &&
+sudo docker compose up -d --no-deps --force-recreate web worker
+```
+
+源码检查会拒绝修改过的文件和未跟踪文件，请将备份放在仓库之外。一次性任务会初始化数据库、验证校验和，退出时自动删除容器。若失败，先查看输出并修复问题。
+
+```bash
+sudo docker compose ps -a
+sudo docker compose logs --tail=100 web worker
+curl --fail http://127.0.0.1:6178/api/health
+curl --fail http://127.0.0.1:6178/api/health/delivery
+```
+
+确认 Web 健康、Worker 正常运行且控制台有心跳。单独验证存储访问、附件处理和受控地址的真实投递。异常时参阅[故障定位](operations.md#先定位故障阶段)。
+
+## 日常维护
+
+备份 PostgreSQL 中的业务数据、`bullmq` 和 `envoy_meta`，同时保留对象存储、生产配置和所有加密密钥。在隔离环境验证恢复。使用 `git switch main` 和 `git pull --ff-only` 获取已审核的代码，核对配置与数据库变更，不要覆盖生产密钥。
+
+改变共享策略或执行涉及表锁的操作前，暂停提交并排空在途任务，确保服务商事件可持久接收。使用 `sudo docker compose stop web worker` 停止相关进程，检查是否还有其他 Worker 在消费同一队列，以及 6178 端口是否被占用。完成[启动与验证](#启动与验证)后再恢复流量。
+
+只修改配置时，校验 Compose 后重建两个进程。需要回滚时，选择支持当前数据库结构的已审核提交，重复上述验证。禁止绕过校验或在恢复数据库后直接重发邮件，应先核对未决回执。

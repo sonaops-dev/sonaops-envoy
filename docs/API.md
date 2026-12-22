@@ -1,5 +1,7 @@
 # Service API contract
 
+[Home](../README.md) · [中文接入指南](zh-CN/api.md) · [Delivery diagnostics](MAIL_DIAGNOSTICS.md) · [Examples](../examples/)
+
 Envoy exposes one Service API at `/api/v1`, including submission, control, inbound mail and canonical diagnostics. `GET /api/v1` lists resources;
 `GET /api/v1/openapi.json` is the machine-readable schema. Provider selection and credentials stay internal.
 
@@ -162,7 +164,7 @@ Canonical diagnostics use `source`, coarse `code`, nullable proven `reasonCode`,
 
 Diagnostic reads use `/api/v1/messages/{id}`, `/messages/{id}/events`, `/messages/{id}/attempts`, `/deliveries`, `/deliveries/{id}`, `/events` and `/requests/{requestId}`. Complete flat delivery snapshots include decimal-string `revision`, current submission/attempt identity, lifecycle/outcome, real nullable accepted/delivered times, diagnostic and retry disposition. The message envelope adds recipient identity to each delivery snapshot. Use revision/current identity to fence current observations and exclude per-read `observedAt` when comparing equal revisions. The v1 outbound-change feed and signed callbacks remain change signals.
 
-See [canonical diagnostic ownership, schemas, privacy and migration](MAIL_DIAGNOSTICS.md) for the complete contract and finite reason semantics. The OpenAPI catalog uses one `/api/v1` server for all operations.
+See [diagnostic ownership, schemas and privacy](MAIL_DIAGNOSTICS.md) for the complete contract and finite reason semantics. The OpenAPI catalog uses one `/api/v1` server for all operations.
 
 Errors before a provider call (for example revoked sender authorization) are recorded even though no provider attempt
 exists. Trace the chain `requestId → messageId → submissionId → attemptId`, with delivery IDs for recipient results.
@@ -203,7 +205,7 @@ Use `GET /outbound-changes?limit=50&cursor=<nextCursor>` to compensate for misse
 The response is `{data:[{id,messageId,type,recordedAt,cursor}],nextCursor,hasMore,watermark,retention}`. `id` is the
 canonical delivery/submission event ID also returned by `/events`; `type` is its unprefixed canonical type, such as
 `delivered`. `recordedAt` is the local stream insertion time. The feed contains no subject, body or provider payload.
-Fetch the owned `/messages/{messageId}` to reconcile current business state.
+Use `/messages/{messageId}/observation` for current delivery state without fetching message content.
 
 Persist `nextCursor` only after the whole page is durably accepted, including an empty page. Each entry's cursor can
 checkpoint a processed prefix. `hasMore:false` reaches the committed head at that read; keep the returned cursor and
@@ -221,7 +223,7 @@ browse retained `/messages` when reconstructing a consumer), then adopt the rese
 the retention floor cannot be recreated from this feed. Cursors are opaque and cannot be shared with `/events`,
 `/inbound-changes` or message browsing. `/events` retains descending historical pagination and is not a recovery cursor.
 
-The initial V1 schema records canonical delivery/submission events with their IDs, Service/message ownership and a local
+The change stream records canonical delivery/submission events with their IDs, Service/message ownership and a local
 insertion clock through change triggers.
 
 ## Business mail connection and discovery
@@ -240,7 +242,7 @@ A Service has a globally unique name (case-insensitive). **Pause** disables all 
 
 For outbound mail, Envoy checks the authenticated Service's binding to the From domain and uses that binding's single provider identity. The identity must belong to the same domain and its provider must be available. Message category does not select a different provider.
 
-Under **Services**, create or edit one configuration containing the Service name, domain bindings, Event callback URL, and advanced permissions. Each domain binding has a receiving switch and an optional outbound provider identity. Remove a binding to disable both directions. Saving atomically replaces that Service's bindings and applies to every active key without reissuance. A domain can have several receiving Services, each with a separate private copy. The incoming provider account is identified by its verified webhook; receiving requires no per-domain provider selection. Disabled domains and suspended Services remain unusable. Subdomains must be registered and bound separately.
+Under **Services**, create or edit one configuration containing the Service name, domain bindings and Event callback URL. Each domain binding has a receiving switch and an optional outbound provider identity. Remove a binding to disable both directions. Saving atomically replaces that Service's bindings and applies to every active key without reissuance. A domain can have several receiving Services, each with a separate private copy. The incoming provider account is identified by its verified webhook; receiving requires no per-domain provider selection. Disabled domains and suspended Services remain unusable. Subdomains must be registered and bound separately.
 
 **Manage credentials** only issues, rotates, or revokes keys of the same Service. The first key is issued on Service creation and plaintext is shown once. Changes to names, callbacks and domain bindings belong in **Edit configuration**. Every active Service can list, add and remove its own recipient and list suppression rules across its sending domains. Editors save against the configuration revision they loaded; stale saves are rejected so a previous form cannot restore revoked access. Service configuration changes and domain provider/status changes affecting a bound Service increment its revision and send `service.permissions_changed` through the current active callback subscription. An empty Event callback URL selects polling only; removing a URL disables delivery while retaining callback history.
 
@@ -300,7 +302,7 @@ For Resend, Envoy routes from the signed `email.received` event's `received_for`
 `received_for` is absent, then retrieves content through the Resend API. Resend's recipient metadata may differ from
 the SMTP envelope.
 
-## Business connection
+## Client example
 
 Use provider-neutral `mail` discovery for explicit permissions and states. Ownership comes from the provider-derived
 `envelopeRecipients` routing list. Multiple services receive private resources; null RFC fields/evidence remain unknown. Domain/DNS and
@@ -375,7 +377,7 @@ cursors return **400 `INVALID_INBOUND_CURSOR`**. Do not silently reset: reconcil
 own durable state, record/alert the irrecoverable gap, then explicitly adopt the reset cursor. Already expired content
 cannot be reconstructed by Envoy. Run recovery within your retention window even when callbacks work.
 
-The stored-time list uses `inbound.` browse cursors. Malformed cursors return 400; `/inbound-changes` has independent recovery cursors. `/events` is the outbound feed.
+The stored-time list uses `inbound.` browse cursors. Malformed cursors return 400; `/inbound-changes` has independent recovery cursors. Use `/outbound-changes` for recovery and `/events` for historical browsing.
 
 ## Receiver notifications and key rotation
 
@@ -442,8 +444,7 @@ acceptance or arrives after terminal delivery. Consumers refresh the known messa
 change-feed/history fact, not an `email.identity_confirmed` callback subscription. Console activity and canonical event
 views label it "Message identity confirmed"; raw provider native event types remain available separately.
 
-Previously processed receipts whose raw source and normalized actual RFC header are both absent remain unknown.
-This capture path adds no remote polling, provider-wide history scan or historical backfill.
+If neither the raw source nor the actual RFC header is available, the identifier remains unknown.
 | Mock | No real RFC transport exists; null |
 
 Lost/ambiguous responses and historical attempts remain unknown unless an adapter has a confirmed fact. The generated
@@ -491,7 +492,7 @@ preserving/reapplying tombstones and external deletion records before replay.
 `sendBefore` bounds provider submission as defined above; callback transport and Worker execution timeouts do not
 represent the validity period of a business verification code. `scheduling:false` does not add a scheduling system.
 
-## Unified attachment availability
+## Attachment availability
 
 [Attachment Safety](ATTACHMENT-SAFETY.md) defines the full contract, reasons and upload → poll → send example.
 Outbound files and inbound attachments both return `contentAvailable` (retention only) and `usage`:
@@ -520,10 +521,9 @@ projection. Resource references are metadata, not browser URLs. The strict finit
 [contracts/inbound-document.schema.json](contracts/inbound-document.schema.json).
 
 All visual reading, image preparation and original-layout recovery use the [hosted mail reader](MAIL_READER.md).
-The old independent image-byte preparation and manual document-reprojection endpoints are retired. Clients must
-not reinterpret the version-1 tracking classification or build a second HTML rendering pipeline from these facts.
+Embed the returned session URL. Do not render the passive projection as a separate reader.
 
-### Domain identity recovery
+## Domain identity recovery
 
 All routes require an administrator session and use the standard `{ok,result}` response.
 

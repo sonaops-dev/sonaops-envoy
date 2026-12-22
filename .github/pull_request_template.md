@@ -1,17 +1,13 @@
-## Summary
+## What changed
 
-Describe the user-visible outcome and why this change is needed.
+<!-- Describe the user-visible behavior, motivation and related issue. -->
 
-## Validation
+## Verification
 
-- [ ] `pnpm lint`
-- [ ] `pnpm typecheck`
-- [ ] `pnpm test`
-- [ ] `pnpm build`
+<!-- List the checks you ran, their results and anything you could not verify. See CONTRIBUTING.md. -->
 
-## Operational Notes
+## Deployment and documentation
 
-- [ ] No migration, deployment, provider, or configuration change is required.
-- [ ] Migration or deployment steps are documented below.
+<!-- Describe any API, migration, configuration or rollback impact. Link updated English and Chinese guides when relevant. -->
 
-<!-- Include rollout, rollback, compatibility, and security notes when applicable. -->
+- [ ] I checked the diff for credentials, private message content and identifying customer data.
