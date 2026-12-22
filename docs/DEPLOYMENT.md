@@ -20,7 +20,7 @@ Already running Envoy? See [upgrade an existing deployment](#upgrade-an-existing
 Run Git and file operations as the checkout owner. The examples use `sudo` for Docker only.
 
 ```bash
-git clone --branch main https://github.com/sonaops-dev/sonaops-envoy.git /data/sonaops-envoy
+git clone https://github.com/sonaops-dev/sonaops-envoy.git /data/sonaops-envoy
 cd /data/sonaops-envoy
 cp .env.example .env.production
 chmod 600 .env.production
@@ -60,12 +60,11 @@ Run the [deployment checks](#deployment-checks) after startup.
 
 ## Upgrade an existing deployment
 
-Keep your existing `.env.production` and keys. Pull the latest `main` and deploy.
+Keep your existing `.env.production` and keys. Pull the latest changes and deploy.
 
 ```bash
 cd /data/sonaops-envoy &&
-git switch main &&
-git pull --ff-only origin main &&
+git pull --ff-only &&
 sudo docker compose build web &&
 sudo docker compose stop web worker &&
 sudo docker compose run --rm --no-deps migrate &&

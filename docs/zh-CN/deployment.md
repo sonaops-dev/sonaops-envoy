@@ -18,7 +18,7 @@ Docker Compose 项目 `sonaops-envoy` 使用同一份 `sonaops-envoy:production`
 使用源码目录所有者执行 Git 和文件操作。示例仅对 Docker 命令使用 `sudo`。
 
 ```bash
-git clone --branch main https://github.com/sonaops-dev/sonaops-envoy.git /data/sonaops-envoy
+git clone https://github.com/sonaops-dev/sonaops-envoy.git /data/sonaops-envoy
 cd /data/sonaops-envoy
 cp .env.example .env.production
 chmod 600 .env.production
@@ -54,12 +54,11 @@ sudo docker compose up -d --no-deps --force-recreate web worker
 
 ## 升级现有部署
 
-保留现有 `.env.production` 和密钥。直接拉取 `main` 最新代码并部署。
+保留现有 `.env.production` 和密钥。直接拉取最新代码并部署。
 
 ```bash
 cd /data/sonaops-envoy &&
-git switch main &&
-git pull --ff-only origin main &&
+git pull --ff-only &&
 sudo docker compose build web &&
 sudo docker compose stop web worker &&
 sudo docker compose run --rm --no-deps migrate &&

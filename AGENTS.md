@@ -18,7 +18,7 @@ populated upgrades, repeated execution, checksum/catalog drift rejection and rol
 
 Read [the architecture](docs/ARCHITECTURE.md) and the relevant [API contract](docs/API.md).
 Use Node.js 24 and the pinned pnpm release. Follow [the contribution checks](CONTRIBUTING.md#develop-and-verify).
-Keep deployment checkouts on reviewed `main` commits. Never test against a deployment database.
+Use the checkout selected by the operator for deployments. Never test against a deployment database.
 
 - Keep provider details behind adapters, SQL in repository implementations and transaction boundaries in application services.
   Background jobs must run without Next.js dependencies. Return explicit DTOs, never credential records.
