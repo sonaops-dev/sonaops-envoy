@@ -32,12 +32,14 @@ async function seed(client: PoolClient) {
     INSERT INTO submission_events(id,submission_id,event_type,source_key,occurred_at,canonical_payload) VALUES('submission_event_upgrade','submission_upgrade','accepted','submission-source','1900-01-01','{}');`);
 }
 async function preserved(client: PoolClient) {
-  return (await client.query(`SELECT jsonb_build_object('service',(SELECT to_jsonb(s) FROM services s WHERE id='svc_upgrade'),
+  return (
+    await client.query(`SELECT jsonb_build_object('service',(SELECT to_jsonb(s)-'suppression_management_allowed' FROM services s WHERE id='svc_upgrade'),
     'key',(SELECT to_jsonb(k) FROM service_credentials k WHERE id='cred_upgrade'),
     'message',(SELECT to_jsonb(m) FROM messages m WHERE id='msg_upgrade'),
     'delivery',(SELECT to_jsonb(d)-'last_error'-'diagnostic'-'revision'-'retry_disposition' FROM deliveries d WHERE id='delivery_upgrade'),
     'event',(SELECT to_jsonb(e)-'canonical_payload' FROM delivery_events e WHERE id='event_upgrade'),
-    'submissionEvent',(SELECT to_jsonb(e)-'canonical_payload' FROM submission_events e WHERE id='submission_event_upgrade')) AS facts`)).rows[0].facts;
+    'submissionEvent',(SELECT to_jsonb(e)-'canonical_payload' FROM submission_events e WHERE id='submission_event_upgrade')) AS facts`)
+  ).rows[0].facts;
 }
 
 describe("application database migrations", () => {
@@ -174,6 +176,46 @@ describe("application database migrations", () => {
         expect((await first.query("SELECT count(*)::int AS count FROM envoy_meta.migrations")).rows[0].count).toBe((await loadApplicationMigrations()).length);
         expect((await first.query("SELECT count(*)::int AS count FROM outbound_changes")).rows[0].count).toBe(2);
       } finally { first.release(); second.release(); }
+    });
+  });
+  it("drops the permission switch atomically and retains every suppression and Service on upgrade", async () => {
+    await isolated(async (pool) => {
+      const client = await pool.connect();
+      try {
+        const migrations = await loadApplicationMigrations();
+        const prior = migrations.slice(0, 19);
+        const previousSchema = prior.map((item) => item.sql).join("\n");
+        await initializeApplicationSchema(client, prior, previousSchema);
+        await client.query(`
+          INSERT INTO services(id,name,suppression_management_allowed)
+            VALUES ('svc_a','Service A',true),('svc_b','Service B',false);
+          INSERT INTO suppressions(id,scope_type,service_id,list_id,email_normalized,reason,source) VALUES
+            ('sup_a','service','svc_a',NULL,'test@example.org','manual','admin'),
+            ('sup_b','list','svc_b','news','test@example.org','manual','admin'),
+            ('sup_global','global',NULL,NULL,'other@example.org','manual','admin')`);
+        const rules = async () => (await client.query("SELECT * FROM suppressions ORDER BY id")).rows;
+        const services = async () => (await client.query("SELECT * FROM services ORDER BY id")).rows;
+        const beforeRules = await rules();
+        const beforeServices = await services();
+        const failing = [...prior, { ...migrations[19], sql: migrations[19].sql + "\nSELECT fail_service_upgrade();" }];
+        await expect(initializeApplicationSchema(client, failing, previousSchema)).rejects.toThrow(
+          "fail_service_upgrade",
+        );
+        expect(await services()).toEqual(beforeServices);
+        expect(await rules()).toEqual(beforeRules);
+        expect(await initializeDatabase(client)).toBe("upgraded");
+        expect(await initializeDatabase(client)).toBe("validated");
+        expect(await rules()).toEqual(beforeRules);
+        expect(await services()).toEqual(
+          beforeServices.map((row) => {
+            const expected = { ...row };
+            delete expected.suppression_management_allowed;
+            return expected;
+          }),
+        );
+      } finally {
+        client.release();
+      }
     });
   });
   it("upgrades populated V1 databases without changing retained business data", async () => {

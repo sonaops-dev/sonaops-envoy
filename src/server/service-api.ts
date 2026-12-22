@@ -5,7 +5,7 @@ import {
   decodeCursor,
   DuplicateRiskError,
   IdempotencyConflictError,
-  MessageValidationError
+  MessageValidationError,
 } from "@/modules/outbound/public";
 import { authenticateService, type ServiceIdentity } from "@/server/auth";
 import { enforceRateLimit } from "@/platform/runtime-store";
@@ -20,28 +20,49 @@ export function getRequestId(request: Request) {
   return requestIds.get(request);
 }
 
-export function apiProblem(title: string, status: number, detail = title, errors?: unknown, code = title.toUpperCase().replace(/[^A-Z0-9]+/g, "_"), diagnostic: MailDiagnostic | null = null) {
-  return Response.json({
-    type: `https://envoy.local/problems/${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-    title,
-    status,
-    detail,
-    code,
-    diagnostic: projectDiagnostic(diagnostic), ...(errors ? { errors } : {})
-  }, {
-    status,
-    headers: { "content-type": "application/problem+json", ...(status === 401 ? { "www-authenticate": 'Bearer realm="Envoy"' } : {}) },
-  });
+export function apiProblem(
+  title: string,
+  status: number,
+  detail = title,
+  errors?: unknown,
+  code = title.toUpperCase().replace(/[^A-Z0-9]+/g, "_"),
+  diagnostic: MailDiagnostic | null = null,
+) {
+  return Response.json(
+    {
+      type: `https://envoy.local/problems/${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+      title,
+      status,
+      detail,
+      code,
+      diagnostic: projectDiagnostic(diagnostic),
+      ...(errors ? { errors } : {}),
+    },
+    {
+      status,
+      headers: {
+        "content-type": "application/problem+json",
+        ...(status === 401 ? { "www-authenticate": 'Bearer realm="Envoy"' } : {}),
+      },
+    },
+  );
 }
 
 class RequestBodyError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
     super(message);
   }
 }
 
 export async function readJson(request: Request, optional = false, maximum = MAX_REQUEST_BYTES): Promise<unknown> {
-  if (request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json" && (!optional || request.body)) throw new RequestBodyError(415, "Content-Type must be application/json.");
+  if (
+    request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json" &&
+    (!optional || request.body)
+  )
+    throw new RequestBodyError(415, "Content-Type must be application/json.");
   let bytes: Uint8Array;
   try {
     bytes = await readRequestBytes(request, maximum);
@@ -62,7 +83,6 @@ export async function readJson(request: Request, optional = false, maximum = MAX
 
 export function serviceRoute<T = unknown>(
   handler: (request: Request, identity: ServiceIdentity, context: T) => Promise<Response>,
-  access: "service" | "reading-session" = "service",
 ) {
   return async (request: Request, context?: T) => {
     const requestId = createId("req");
@@ -94,8 +114,6 @@ export function serviceRoute<T = unknown>(
             undefined,
             "SERVICE_RATE_LIMITED",
           );
-        } else if (identity.scope === "reader" && access !== "reading-session") {
-          response = apiProblem("Forbidden", 403, "Reading sessions only.", undefined, "CREDENTIAL_SCOPE_DENIED");
         } else response = await handler(request, identity, context as T);
       }
     } catch (error) {

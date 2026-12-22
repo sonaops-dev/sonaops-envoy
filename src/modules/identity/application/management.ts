@@ -1,4 +1,3 @@
-import { READER_KEY_PREFIX, type ServiceCredentialScope } from "../contracts";
 import { OperationError } from "@/contracts/operation-error";
 import {
   type ServiceConfiguration,
@@ -52,11 +51,6 @@ export function createManagementService(
     });
   }
 
-  function newCredential(serviceId: string, scope: ServiceCredentialScope) {
-    const secret = randomBytes(24).toString("base64url");
-    return scope === "reader" ? READER_KEY_PREFIX + secret + "." + serviceId : "ev_live_" + secret;
-  }
-
   async function rotateServiceCredential(id: string, actor: string) {
     return unitOfWork.run(async (client) => {
       const previous = (await client.lockActiveCredential({ id: id })).rows[0];
@@ -65,8 +59,7 @@ export function createManagementService(
           "ACTIVE_CREDENTIAL_NOT_FOUND",
           "Active service credential not found",
         );
-      const scope = previous.key_prefix.startsWith(READER_KEY_PREFIX) ? "reader" : "service";
-      const raw = newCredential(previous.service_id, scope);
+      const raw = `ev_live_${randomBytes(24).toString("base64url")}`;
       const nextId = createId("cred");
       const overlap = (await client.limitCredentialOverlap({ id: id })).rows[0]
         .valid_to;
@@ -81,7 +74,6 @@ export function createManagementService(
         resourceId: nextId,
         details: {
           previousCredentialId: id,
-          scope,
           serviceId: previous.service_id,
           oldCredentialRevoked: false,
           overlapUntil: overlap.toISOString(),
@@ -90,7 +82,6 @@ export function createManagementService(
       return {
         id: nextId,
         previousCredentialId: id,
-        scope,
         serviceId: previous.service_id,
         overlapUntil: overlap.toISOString(),
         key: raw,
@@ -202,9 +193,8 @@ export function createManagementService(
     client: ManagementRepository,
     serviceId: string,
     actor: string,
-    scope: ServiceCredentialScope = "service",
   ) {
-    const key = newCredential(serviceId, scope),
+    const key = `ev_live_${randomBytes(24).toString("base64url")}`,
       id = createId("cred");
     await client.insertServiceCredential({
       id: id,
@@ -215,7 +205,7 @@ export function createManagementService(
     await client.recordCredentialIssue({
       actor: actor,
       resourceId: id,
-      details: { serviceId, scope },
+      details: { serviceId },
     });
     return { id, serviceId, key };
   }
@@ -230,7 +220,6 @@ export function createManagementService(
       await client.insertService({
         id: serviceId,
         name: config.serviceName,
-        suppressionManagementAllowed: config.suppressionManagement,
       });
       await replaceBindings(client, serviceId, config);
       const callback = await saveCallback(
@@ -279,7 +268,6 @@ export function createManagementService(
       await client.updateServiceConfiguration({
         id: serviceId,
         name: config.serviceName,
-        suppressionManagementAllowed: config.suppressionManagement,
       });
       await replaceBindings(client, serviceId, config);
       const callback = await saveCallback(
@@ -306,11 +294,11 @@ export function createManagementService(
     });
   }
 
-  async function issueServiceCredential(serviceId: string, actor: string, scope: ServiceCredentialScope = "service") {
+  async function issueServiceCredential(serviceId: string, actor: string) {
     return unitOfWork.run(async (client) => {
       if (!(await client.lockActiveService({ id: serviceId })).rowCount)
         throw new OperationError("ACTIVE_SERVICE_REQUIRED", "Active service required");
-      return issueKey(client, serviceId, actor, scope);
+      return issueKey(client, serviceId, actor);
     });
   }
 

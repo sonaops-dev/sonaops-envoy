@@ -25,7 +25,6 @@ export type ServiceDomainBindingDto = {
 export type ServiceDto = {
   id: string;
   name: string;
-  suppression_management_allowed: boolean;
   configuration_revision: number;
   domain_bindings: ServiceDomainBindingDto[];
   status: string;

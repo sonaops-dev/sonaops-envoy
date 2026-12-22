@@ -4,8 +4,8 @@ import { createDomain, toggleDomain } from "@/modules/channels/public";
 import { createService, discoverMail, issueServiceCredential, rotateServiceCredential, toggleService, updateService, type ServiceIdentity } from "@/modules/identity/public";
 import { acceptMessage, getMessage, prepareSubmission } from "@/modules/outbound/public";
 import { addSuppression, createSuppression, listSuppressions, removeSuppression } from "@/modules/suppressions/public";
-import { GET as capabilities } from "@/app/api/v1/capabilities/route";
-import { POST as readingSession } from "@/app/api/v1/messages/[id]/reading-session/route";
+import { GET as listRules, POST as createRule } from "@/app/api/v1/suppressions/route";
+import { DELETE as deleteRule } from "@/app/api/v1/suppressions/[id]/route";
 import { authenticateService } from "@/server/auth";
 import { sealSecret } from "@/platform/crypto/envelope";
 import { db, query } from "@/platform/database";
@@ -194,25 +194,6 @@ describe("Service domain bindings", () => {
     const queued = await message(a, d);
     const submission = (await query<{ id: string }>("SELECT id FROM submissions WHERE message_id=$1", [queued.id])).rows[0].id;
     const key = await issueServiceCredential(a.serviceId, "test");
-    const reader = await issueServiceCredential(a.serviceId, "test", "reader");
-    const rotated = await rotateServiceCredential(reader.id, "test");
-    for (const { key } of [reader, rotated]) {
-      expect(await authenticate(key)).toMatchObject({ scope: "reader", serviceId: a.serviceId });
-      const headers = { authorization: `Bearer ${key}`, "Content-Type": "application/json" };
-      expect((await capabilities(new Request("https://envoy.test/api/v1/capabilities", { headers }))).status).toBe(403);
-      expect(
-        (
-          await readingSession(
-            new Request("https://envoy.test/api/v1/messages/missing/reading-session", {
-              method: "POST",
-              headers,
-              body: JSON.stringify({ recipient: "missing@example.org" }),
-            }),
-            { params: Promise.resolve({ id: "missing" }) },
-          )
-        ).status,
-      ).toBe(404);
-    }
     const revision = (await query<{ configuration_revision: number }>("SELECT configuration_revision FROM services WHERE id=$1", [a.serviceId])).rows[0].configuration_revision;
     await toggleService(a.serviceId, false, "test");
     expect(await authenticate(a.key)).toBeNull();
@@ -227,6 +208,29 @@ describe("Service domain bindings", () => {
     expect(await authenticate(a.key)).toMatchObject({ serviceId: a.serviceId });
     expect(await getMessage(queued.id, a.serviceId)).not.toBeNull();
     expect((await query("SELECT configuration_revision FROM services WHERE id=$1", [a.serviceId])).rows[0].configuration_revision).toBe(revision + 2);
+  });
+
+  it("authorizes suppression operations by the authenticated Service alone", async () => {
+    const email = `rules-${tag}@example.net`;
+    const request = (key: string, method: string, body?: object) =>
+      new Request(`https://envoy.test/api/v1/suppressions?email=${encodeURIComponent(email)}`, {
+        method,
+        headers: { authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    const rule = { email, reason: "manual" };
+    for (const override of [{ serviceId: b.serviceId }, { scope: "global" }]) {
+      expect((await createRule(request(a.key, "POST", { ...rule, ...override }))).status).toBe(422);
+    }
+    const created = await createRule(request(a.key, "POST", rule));
+    expect(created.status).toBe(201);
+    const { id } = await created.json();
+    const context = { params: Promise.resolve({ id }) };
+    expect((await deleteRule(request(b.key, "DELETE"), context)).status).toBe(404);
+    expect(await (await listRules(request(b.key, "GET"))).json()).toEqual({ data: [] });
+    expect(await (await listRules(request(a.key, "GET"))).json()).toMatchObject({ data: [{ id, email }] });
+    expect((await deleteRule(request(a.key, "DELETE"), context)).status).toBe(204);
+    expect(await (await listRules(request(a.key, "GET"))).json()).toEqual({ data: [] });
   });
 
   it("isolates recipient and list suppressions by service while global rules affect all services", async () => {
@@ -247,6 +251,7 @@ describe("Service domain bindings", () => {
     await query("UPDATE suppressions SET source=$2 WHERE id=$1", [globalId, tag]);
     expect((await message(b, d, email)).suppressed).toBe(true);
     expect(await removeSuppression(globalId, b.serviceId)).toBeNull();
-    expect(await listSuppressions(b.serviceId, email)).toEqual(expect.arrayContaining([expect.objectContaining({ id: globalId, scope: "global" })]));
+    expect(await listSuppressions(b.serviceId, email)).toEqual([]);
+    expect(await listSuppressions(a.serviceId, email)).toMatchObject([{ scope: "list", listId: "newsletter" }]);
   });
 });

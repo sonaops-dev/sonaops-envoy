@@ -1,5 +1,4 @@
 import {
-  boolean,
   check,
   foreignKey,
   integer,
@@ -16,7 +15,6 @@ export const services = pgTable("services", {
   id: text().primaryKey().notNull(),
   name: text().notNull(),
   status: text().default('active').notNull(),
-  suppressionManagementAllowed: boolean("suppression_management_allowed").default(false).notNull(),
   configurationRevision: integer("configuration_revision").default(1).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),

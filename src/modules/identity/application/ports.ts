@@ -87,7 +87,6 @@ export interface ManagementRepository {
   insertService(input: {
     id: string;
     name: string;
-    suppressionManagementAllowed: boolean
   }): Promise<RepositoryResult<InsertServiceRow>>;
 
   recordServiceCreation(input: {
@@ -105,7 +104,6 @@ export interface ManagementRepository {
   updateServiceConfiguration(input: {
     id: string;
     name: string;
-    suppressionManagementAllowed: boolean
   }): Promise<RepositoryResult<UpdateServiceConfigurationRow>>;
 
   recordServiceUpdate(input: {
@@ -124,7 +122,7 @@ export interface ManagementUnitOfWork {
 }
 
 export type RecordAuditRow = never;
-export type LockActiveCredentialRow = { service_id: string; key_prefix: string };
+export type LockActiveCredentialRow = { service_id: string };
 export type LimitCredentialOverlapRow = { valid_to: Date };
 export type InsertRotatedCredentialRow = never;
 export type RecordCredentialRotationRow = never;
@@ -143,7 +141,6 @@ export type LockServiceConfigurationRow = {
   id: string;
   status: string;
   name: string;
-  suppression_management_allowed: boolean;
   configuration_revision: number;
   created_at: Date;
   updated_at: Date

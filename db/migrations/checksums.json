@@ -74,5 +74,9 @@
   {
     "file": "019_provider_usage_counters.sql",
     "sha256": "5c7462e73d9c3c184f59cbb46fad15f8556040216ced65e3b06e677dcdeb1080"
+  },
+  {
+    "file": "020_service_owned_suppressions.sql",
+    "sha256": "be0f073e62ca90e515ab81e1d32c9eeb7bc22f37df6d9caca47255c5deb80e20"
   }
 ]

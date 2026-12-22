@@ -9,7 +9,6 @@ export const credentialRepository: CredentialRepository = {
       credentialId: serviceCredentials.id,
       serviceId: services.id,
       serviceName: services.name,
-      suppressionManagement: services.suppressionManagementAllowed
     })
       .from(serviceCredentials).innerJoin(services, eq(services.id, serviceCredentials.serviceId))
       .where(and(eq(serviceCredentials.keyHash, keyHash), eq(serviceCredentials.status, 'active'), lte(serviceCredentials.validFrom, sql`now()`), or(isNull(serviceCredentials.validTo), gt(serviceCredentials.validTo, sql`now()`)), eq(services.status, 'active'))).limit(1);

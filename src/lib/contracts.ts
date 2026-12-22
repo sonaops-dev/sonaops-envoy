@@ -295,13 +295,13 @@ export const requestDiagnosticSchema = z.object({
 });
 export const suppressionSchema = z.object({
   id: z.string(),
-  scope: z.enum(["global", "service", "list"]),
+  scope: z.enum(["service", "list"]),
   listId: nullableText,
   email: z.string(),
   reason: z.string(),
   source: z.string(),
   expiresAt: iso.nullable(),
-  createdAt: iso
+  createdAt: iso,
 });
 
 // Public discovery contains configuration facts separately from transport evidence.

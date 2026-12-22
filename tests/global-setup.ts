@@ -39,7 +39,6 @@ export default async function setup() {
   const webhookSecret = sealSecret({ token: "test-webhook-token" }, "pwe_mock", 1);
   const callbackSecret = sealSecret({ secret: "test-callback-secret" }, "cb_atlas_local", 1);
   await database.query("INSERT INTO services(id,name) VALUES ('svc_atlas_auth','Atlas Auth')");
-  await database.query("UPDATE services SET suppression_management_allowed=true WHERE id='svc_atlas_auth'");
   await database.query("INSERT INTO service_credentials(id,service_id,key_prefix,key_hash) VALUES ('cred_atlas','svc_atlas_auth','envoy_test_k',$1)", [hashApiKey("envoy_test_key")]);
   await database.query("INSERT INTO provider_accounts(id,type,name,status,public_config,health,quota) VALUES ('pa_mock','mock','Test Provider','active',$1,$2,$3)", [{ behavior: "deliver" }, { status: "healthy" }, { monthlyLimit: 100000 }]);
   await database.query("INSERT INTO provider_credentials(id,provider_account_id,credential_version,secret_ciphertext,encrypted_dek,key_version,created_by) VALUES ('pc_mock','pa_mock',1,$1,$2,$3,'test')", [providerSecret.secretCiphertext, providerSecret.encryptedDek, providerSecret.keyVersion]);

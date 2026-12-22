@@ -8,19 +8,25 @@ export function suppressionRepository(client: Pool | PoolClient = pool()): Suppr
   const orm = database(client);
   return {
     async list(serviceId, email) {
-      const rows = (await client.query<{
-        id: string;
-        scope_type: string;
-        list_id: string | null;
-        email_normalized: string;
-        reason: string;
-        source: string;
-        expires_at: Date | null;
-        created_at: Date
-      }>(
-        `SELECT id,scope_type,list_id,email_normalized,reason,source,expires_at,created_at FROM suppressions
+      const rows = (
+        await client.query<{
+          id: string;
+          scope_type: string;
+          list_id: string | null;
+          email_normalized: string;
+          reason: string;
+          source: string;
+          expires_at: Date | null;
+          created_at: Date;
+        }>(
+          `SELECT id,scope_type,list_id,email_normalized,reason,source,expires_at,created_at FROM suppressions
          WHERE active=true AND (expires_at IS NULL OR expires_at>now())
-           AND (($2::text IS NOT NULL AND email_normalized=lower($2) AND (scope_type='global' OR service_id=$1)) OR ($2::text IS NULL AND service_id=$1)) ORDER BY created_at DESC`, [serviceId, email ?? null])).rows;
+           AND service_id=$1 AND scope_type IN ('service','list')
+           AND ($2::text IS NULL OR email_normalized=lower($2))
+         ORDER BY created_at DESC`,
+          [serviceId, email ?? null],
+        )
+      ).rows;
       return rows.map(row => ({
         id: row.id,
         scope: row.scope_type,
@@ -55,10 +61,24 @@ export function suppressionRepository(client: Pool | PoolClient = pool()): Suppr
       return !!(await orm.select({ id: services.id }).from(services).where(eq(services.id, id)).limit(1))[0];
     },
     async deactivate(id, serviceId) {
-      return (await orm.update(suppressions).set({
-        active: false,
-        updatedAt: new Date().toISOString()
-      }).where(and(eq(suppressions.id, id), serviceId ? and(eq(suppressions.serviceId, serviceId), eq(suppressions.active, true)) : undefined)).returning({ id: suppressions.id }))[0] ?? null;
+      return (
+        (
+          await orm
+            .update(suppressions)
+            .set({
+              active: false,
+              updatedAt: new Date().toISOString(),
+            })
+            .where(
+              and(
+                eq(suppressions.id, id),
+                eq(suppressions.active, true),
+                serviceId === null ? undefined : eq(suppressions.serviceId, serviceId),
+              ),
+            )
+            .returning({ id: suppressions.id })
+        )[0] ?? null
+      );
     },
     async audit(actor, action, id, details = {}) {
       await orm.insert(auditLogs).values({ actor, action, resourceType: "suppression", resourceId: id, details });

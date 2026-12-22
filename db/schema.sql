@@ -66,7 +66,6 @@ CREATE TABLE "services" (
 	"id" text PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
 	"status" text DEFAULT 'active' NOT NULL,
-	"suppression_management_allowed" boolean DEFAULT false NOT NULL,
 	"configuration_revision" integer DEFAULT 1 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -1358,7 +1357,6 @@ COMMENT ON TABLE "services" IS 'Calling services; isolation boundary for API cre
 COMMENT ON COLUMN "services"."id" IS 'Unique service identifier';
 COMMENT ON COLUMN "services"."name" IS 'Globally unique service name, compared case-insensitively';
 COMMENT ON COLUMN "services"."status" IS 'Service status: active (available) or suspended (paused)';
-COMMENT ON COLUMN "services"."suppression_management_allowed" IS 'Whether the service API may manage its own suppression rules; denied by default';
 COMMENT ON COLUMN "services"."configuration_revision" IS 'Positive configuration revision used for optimistic concurrency checks';
 COMMENT ON COLUMN "services"."created_at" IS 'Record creation time (timestamptz); defaults to the database transaction start time, now()';
 COMMENT ON COLUMN "services"."updated_at" IS 'Last update time (timestamptz); explicitly maintained by business writes, defaults to now()';

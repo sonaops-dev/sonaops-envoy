@@ -30,4 +30,4 @@ export const POST = serviceRoute(async (request, identity, context: { params: Pr
   } catch (error) {
     return readerProblem(error);
   }
-}, "reading-session");
+});

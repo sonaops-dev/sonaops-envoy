@@ -14,9 +14,9 @@ receiving and selects one outbound provider identity; no selected identity means
 of that identity is a separate prerequisite. A caller may directly specify any configured From address and name.
 Both API submissions and console test messages supply From, Reply-To, and category directly.
 
-A Service administrator issues credentials with an explicit `scope` of `service` or `reader`.
-Reader credentials share the Service identity, domain restrictions and quota. They permit only the two
-reading-session POST operations. Rotation preserves scope. Keep reader credentials on the trusted backend.
+The backend exchanges its configured Service key for a short-lived reading session after authorizing
+the operator and original message. Only the session URL reaches the browser. Both reading endpoints
+enforce the same Service ownership and current domain permissions as other message operations.
 
 ## Submit a mail message
 
@@ -242,13 +242,13 @@ For outbound mail, Envoy checks the authenticated Service's binding to the From 
 
 Under **Services**, create or edit one configuration containing the Service name, domain bindings, Event callback URL, and advanced permissions. Each domain binding has a receiving switch and an optional outbound provider identity. Remove a binding to disable both directions. Saving atomically replaces that Service's bindings and applies to every active key without reissuance. A domain can have several receiving Services, each with a separate private copy. The incoming provider account is identified by its verified webhook; receiving requires no per-domain provider selection. Disabled domains and suspended Services remain unusable. Subdomains must be registered and bound separately.
 
-**Manage credentials** only issues, rotates, or revokes keys of the same Service. The first key is issued on Service creation and plaintext is shown once. Changes to names, callbacks, domain bindings, or Service suppression management belong in **Edit configuration**. Service suppression management is disabled by default; enabling it allows the API to list, add, and remove Service recipient and list suppression rules, affecting that Service across its sending domains. Editors save against the configuration revision they loaded; stale saves are rejected so a previous form cannot restore revoked access. Service configuration changes and domain provider/status changes affecting a bound Service increment its revision and send `service.permissions_changed` through the current active callback subscription. An empty Event callback URL selects polling only; removing a URL disables delivery while retaining callback history.
+**Manage credentials** only issues, rotates, or revokes keys of the same Service. The first key is issued on Service creation and plaintext is shown once. Changes to names, callbacks and domain bindings belong in **Edit configuration**. Every active Service can list, add and remove its own recipient and list suppression rules across its sending domains. Editors save against the configuration revision they loaded; stale saves are rejected so a previous form cannot restore revoked access. Service configuration changes and domain provider/status changes affecting a bound Service increment its revision and send `service.permissions_changed` through the current active callback subscription. An empty Event callback URL selects polling only; removing a URL disables delivery while retaining callback history.
 
 Reason codes include `DOMAIN_SEND_NOT_AUTHORIZED`, `DOMAIN_RECEIVE_NOT_AUTHORIZED`, `SENDING_DOMAIN_DISABLED`, `INBOUND_DOMAIN_DISABLED`, `NO_ELIGIBLE_ROUTE`, `INBOUND_INGRESS_UNAVAILABLE`, `CALLBACK_DISABLED` and `CALLBACK_EVENT_NOT_SUBSCRIBED`. Handle unknown future codes generically. The send API retains `SENDER_NOT_AUTHORIZED` and `NO_ELIGIBLE_ROUTE` problem codes.
 
 Every protected API rechecks Service ownership and current corresponding domain permission, including files, events, changes, retries, content purge and background callbacks. Sending-only callers can query their own authorized outgoing message/status resources but obtain no incoming resources. Revocation hides known resource IDs as well as list results. A single inbound copy spanning several private envelope domains is indivisible: if any domain loses receiving permission, the complete resource is unavailable rather than exposing a partial unsafe projection.
 
-`POST /files` requires `X-Sending-Domain: mail.example.com` in addition to `X-File-Name`. Files freeze this sending domain, and a message can only attach files from its own From domain. Credentials do not create a domain-independent file pool. Suppression list API calls require the independently enabled `suppression_management_allowed` Service permission, default false; ordinary domain credentials cannot manage another Service’s suppression policy.
+`POST /files` requires `X-Sending-Domain: mail.example.com` in addition to `X-File-Name`. Files freeze this sending domain, and a message can only attach files from its own From domain. Credentials do not create a domain-independent file pool. Suppression queries, including exact email searches, return only rules owned by the authenticated Service. Global rules continue to block delivery and remain accessible only in administration.
 
 Key rotation keeps the same Service, domain bindings, resource ownership, cursors and idempotency. An idempotent acceptance replay returns the original receipt and never resends the mail; background execution rechecks the current binding.
 

@@ -41,7 +41,6 @@ import {
   Alert,
   Button,
   Checkbox,
-  Collapse,
   Drawer,
   Form,
   Empty,
@@ -225,7 +224,6 @@ function initialConfiguration(service: Row | undefined): EditorConfiguration {
         }))
       : [],
     callbackUrl: service ? value(service, "callback_url") : "",
-    suppressionManagement: service?.suppression_management_allowed === true,
   };
 }
 
@@ -317,15 +315,6 @@ function ServiceEditor({
               ? `${initial.callbackUrl || t("identity.pollingOnly")} → `
               : ""}
             {configuration.callbackUrl || t("identity.pollingOnly")}
-          </Typography.Text>
-          <Typography.Text>
-            {t("identity.suppressionManagement")}{" "}
-            {service
-              ? `${initial.suppressionManagement ? t("identity.allowed") : t("identity.disabledState")} → `
-              : ""}
-            {configuration.suppressionManagement
-              ? t("identity.allowed")
-              : t("identity.disabledState")}
           </Typography.Text>
           <Typography.Text bold>
             {service
@@ -451,21 +440,6 @@ function ServiceEditor({
               )}
             />
           )}
-          <Collapse bordered={false}>
-            <Collapse.Item
-              name="advanced"
-              header={t("identity.advancedPermissions")}
-            >
-              <Field
-                field="suppressionManagement"
-                label={t("identity.suppressionManagementLabel")}
-                triggerPropName="checked"
-                hint={t("identity.allowsThisServiceToManageItsOwnRecipientAnd")}
-              >
-                <Checkbox>{t("identity.allowSuppressionManagement")}</Checkbox>
-              </Field>
-            </Collapse.Item>
-          </Collapse>
         </ActionForm>
         {noMail && (
           <Alert
@@ -491,20 +465,20 @@ function Credentials({
   const t = useTranslations();
   const action = useAction();
   const [key, setKey] = useState("");
-  async function issue(id?: string, scope: "service" | "reader" = "service") {
+  async function issue(id?: string) {
     if (key) {
       Modal.confirm({
         title: t("identity.replaceTheDisplayedKey"),
         content: t("identity.theCurrentKeyCannotBeShownAgainSaveIt"),
         okText: t("identity.continue"),
         cancelText: t("identity.cancel"),
-        onOk: () => performIssue(id, scope),
+        onOk: () => performIssue(id),
       });
       return;
     }
-    await performIssue(id, scope);
+    await performIssue(id);
   }
-  async function performIssue(id: string | undefined, scope: "service" | "reader") {
+  async function performIssue(id?: string) {
     try {
       setKey("");
       const result = record(
@@ -518,7 +492,7 @@ function Credentials({
             : {
                 method: "POST",
                 path: `/api/admin/services/${encodeURIComponent(String(service.id))}/credentials`,
-                payload: { serviceId: service.id, scope },
+                payload: { serviceId: service.id },
               },
         ),
       );
@@ -566,13 +540,6 @@ function Credentials({
           onClick={() => void issue()}
         >
           {t("identity.issueKey")}
-        </Button>
-        <Button
-          disabled={service.status !== "active"}
-          loading={action.pending}
-          onClick={() => void issue(undefined, "reader")}
-        >
-          {t("identity.issueReaderKey")}
         </Button>
         {key && <Secret value={key} />}
         <Notice notice={action.notice} />

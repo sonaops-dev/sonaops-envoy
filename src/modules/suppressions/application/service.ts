@@ -14,22 +14,13 @@ export interface SuppressionRepository {
 
   existing(input: SuppressionInput): Promise<string | null>;
 
-  insert(
-    id: string,
-    input: AdminSuppressionInput,
-    source: "admin" | "service_api",
-  ): Promise<void>;
+  insert(id: string, input: AdminSuppressionInput, source: "admin" | "service_api"): Promise<void>;
 
   serviceExists(id: string): Promise<boolean>;
 
-  deactivate(id: string, serviceId?: string): Promise<{ id: string } | null>;
+  deactivate(id: string, serviceId: string | null): Promise<{ id: string } | null>;
 
-  audit(
-    actor: string,
-    action: string,
-    id: string,
-    details?: Record<string, unknown>,
-  ): Promise<void>;
+  audit(actor: string, action: string, id: string, details?: Record<string, unknown>): Promise<void>;
 }
 
 export function createSuppressionService(
@@ -70,7 +61,7 @@ export function createSuppressionService(
     },
     removeSuppressionForAdmin: (suppressionId: string, actor: string) =>
       unitOfWork.run(async (repo) => {
-        await repo.deactivate(suppressionId);
+        await repo.deactivate(suppressionId, null);
         await repo.audit(actor, "suppression.remove", suppressionId);
       }),
   };

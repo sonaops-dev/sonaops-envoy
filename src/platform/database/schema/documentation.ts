@@ -29,7 +29,6 @@ export const schemaDocumentation = {
       id: "Unique service identifier",
       name: "Globally unique service name, compared case-insensitively",
       status: "Service status: active (available) or suspended (paused)",
-      suppressionManagementAllowed: "Whether the service API may manage its own suppression rules; denied by default",
       configurationRevision: "Positive configuration revision used for optimistic concurrency checks",
       createdAt: created,
       updatedAt: updated,

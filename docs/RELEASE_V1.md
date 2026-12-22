@@ -4,11 +4,15 @@
 
 Drain submitting clients and retain pending keys, receipts and feed cursors. Deploy the API and reader
 workers together before switching consumers. Verify discovery, scoped receipt lookup, lightweight observations
-and the rate-limit problem response. Issue a reader-only credential for the existing Service and pin its
-origin in the admin backend. Keep the execution credential separate. Remote images default to disabled.
+and the rate-limit problem response. Verify that the admin backend uses the existing Service connection
+for reading sessions and that revoked domain grants prevent access. Remote images default to disabled.
 Set `MAIL_READER_REMOTE_IMAGES=true` consistently on web and workers only after evaluating tracking exposure.
 Policy changes invalidate reader fingerprints. Resume after checking both feeds and existing unknowns.
-This contract change requires no additional database migration.
+Drain old Web and Worker instances before applying migration 020. It drops the Service suppression
+permission column and preserves existing suppression rules. Every active Service key can manage that
+Service’s recipient and list rules. Review active keys before resuming traffic. Global rules still apply,
+and exact email searches expose only Service-owned records. Deploy the matching admin UI and API
+together. Old builds referencing the removed column cannot run against the upgraded schema.
 
 This release requires every downstream service to integrate the current V1 contract. The seven
 previous V2 diagnostic endpoints are removed. V1 discovery, OpenAPI, resource locations and callbacks

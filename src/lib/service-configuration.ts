@@ -35,7 +35,6 @@ export const serviceConfigurationSchema = z
     callbackUrl: z
       .union([z.literal(""), z.string().trim().url().max(2048)])
       .default(""),
-    suppressionManagement: z.boolean().default(false),
   })
   .strict();
 

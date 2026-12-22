@@ -379,7 +379,7 @@ export function GET(request: Request) {
       },
       "/suppressions": {
         get: operation(
-          "List active service suppressions; an email filter includes applicable global records",
+          "List active recipient and list suppressions owned by the authenticated Service",
           {
             type: "object",
             properties: { data: { type: "array", items: ref("Suppression") } },
@@ -624,8 +624,7 @@ export function GET(request: Request) {
         bearerAuth: {
           type: "http",
           scheme: "bearer",
-          description:
-            "Reader credentials authorize only inbound and outbound reading-session POSTs. All operations enforce Service ownership and domain permissions.",
+          description: "All operations, including reading sessions, enforce Service ownership and domain permissions.",
         },
       },
       schemas,
