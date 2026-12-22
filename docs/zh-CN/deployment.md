@@ -54,62 +54,23 @@ sudo docker compose up -d --no-deps --force-recreate web worker
 
 ## 升级现有部署
 
-以下流程适用于单机 Compose，包含维护窗口。请在同一终端分段执行，任一步失败就停止。保留现有 `.env.production`，不要重新复制模板或生成密钥。
-
-### 1. 确认目标版本
-
-确认当前源码与运行版本一致。以下命令只获取并比较版本，不会切换代码或重启服务。
+保留现有 `.env.production` 和密钥。直接拉取 `main` 最新代码并部署。
 
 ```bash
 cd /data/sonaops-envoy &&
-sh scripts/check-deployment-source.sh &&
-test "$(git branch --show-current)" = main &&
-git fetch origin main &&
-previous=$(git rev-parse HEAD) &&
-target=$(git rev-parse FETCH_HEAD) &&
-git merge-base --is-ancestor "$previous" "$target" &&
-printf 'Current %s\nTarget  %s\n' "$previous" "$target" &&
-git log --oneline "$previous..$target" &&
-git diff "$previous" "$target" -- .env.example docker-compose.yml Dockerfile db/migrations
-```
-
-记下两个提交号。若相同，无需升级。若分支不是 `main`、工作区不干净或无法快进，先排查差异。核对目标提交的 CI 结果、发布说明、配置和迁移，确认有可恢复的备份。
-
-### 2. 暂停写入并备份
-
-暂停业务提交、重试和配置写入，排空在途任务。确保代理能持久保存服务商事件，或确认服务商会在维护窗口内重试。使用当前版本的 Compose 文件停止服务。
-
-```bash
-sudo docker compose stop web worker &&
-sudo docker compose ps -a
-```
-
-确认没有其他 Worker 消费同一队列。备份整个 PostgreSQL 数据库（含 `bullmq` 和 `envoy_meta`）、对象存储、生产配置和所有版本的加密密钥。将备份安全保存在仓库外，并在隔离环境验证可恢复性。
-
-### 3. 更新代码并应用配置
-
-```bash
-git merge --ff-only "$target" &&
-sh scripts/check-deployment-source.sh
-```
-
-对照新版 `.env.example` 手动合并必要配置。保留数据库连接、存储桶与前缀、会话密钥和加密密钥。确认 Web 与 Worker 的存储、附件和阅读策略一致。
-
-### 4. 构建、迁移并启动
-
-```bash
-sh scripts/check-deployment-source.sh &&
-sudo docker compose config --quiet &&
+git switch main &&
+git pull --ff-only origin main &&
 sudo docker compose build web &&
+sudo docker compose stop web worker &&
 sudo docker compose run --rm --no-deps migrate &&
 sudo docker compose up -d --no-deps --force-recreate web worker
 ```
 
-只构建一次共享镜像。迁移任务校验已执行的迁移并应用待执行项。只有迁移成功才会启动两个进程。完成[上线验证](#上线验证)后再恢复业务流量，检查积压事件和队列是否正常消化。
+构建成功后才会短暂停服。迁移失败时服务保持停止，修复后重新执行上述命令。升级后可查看[上线验证](#上线验证)。
 
 ## 仅更新配置
 
-仅适用于代码、镜像和数据库结构均未变化的情况。先备份并编辑 `.env.production`。变更共享策略时，先按升级步骤暂停写入、排空任务并停止两个进程。重新创建容器才能加载新环境变量。
+仅适用于代码、镜像和数据库结构均未变化的情况。先备份并编辑 `.env.production`。变更共享策略时，先暂停写入、排空任务并停止两个进程。重新创建容器才能加载新环境变量。
 
 ```bash
 cd /data/sonaops-envoy &&
@@ -130,6 +91,4 @@ curl --fail http://127.0.0.1:6178/api/health/delivery
 
 ## 升级失败与回退
 
-- **构建或配置失败，尚未执行迁移**。修复后重新执行构建步骤。若要撤销升级，恢复原配置，执行 `git switch --detach "$previous"` 切回已记录的提交，按首次部署的构建与启动步骤恢复服务并验证。下次升级前先将部署分支恢复到实际运行版本。
-- **已开始迁移或启动后验证失败**。保持业务入口关闭，停止已启动的 Web 和 Worker，保存迁移输出和日志，核对实际数据库状态。优先修复后向前部署。只有确认原版本支持当前表结构、迁移记录和队列数据时，才可按上述方法回退。禁止改写迁移或绕过校验。
-- **必须恢复数据时**，先在隔离环境恢复一致的数据库、对象和密钥。按原幂等键和服务商回执核对未决发送，避免重复投递。详见[运维与恢复](operations.md)。
+构建失败不会中断现有服务。迁移开始后，优先修复问题并重新部署。仅在旧版本支持当前数据库和队列时才可回退。恢复备份后，先核对未决邮件的服务商回执，避免重复投递。详见[运维与恢复](operations.md)。

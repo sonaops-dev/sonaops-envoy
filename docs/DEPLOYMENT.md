@@ -60,74 +60,24 @@ Run the [deployment checks](#deployment-checks) after startup.
 
 ## Upgrade an existing deployment
 
-This single-host Compose procedure requires a maintenance window. Run each block in the same shell and
-stop on any error. Keep your existing `.env.production`. Do not copy the template again or regenerate secrets.
-
-### 1. Review the target commit
-
-Confirm that the checkout matches the running release. Fetch and compare commits without changing the
-working tree or restarting services.
+Keep your existing `.env.production` and keys. Pull the latest `main` and deploy.
 
 ```bash
 cd /data/sonaops-envoy &&
-sh scripts/check-deployment-source.sh &&
-test "$(git branch --show-current)" = main &&
-git fetch origin main &&
-previous=$(git rev-parse HEAD) &&
-target=$(git rev-parse FETCH_HEAD) &&
-git merge-base --is-ancestor "$previous" "$target" &&
-printf 'Current %s\nTarget  %s\n' "$previous" "$target" &&
-git log --oneline "$previous..$target" &&
-git diff "$previous" "$target" -- .env.example docker-compose.yml Dockerfile db/migrations
-```
-
-Record both commit IDs. If they match, there is nothing to upgrade. Resolve any unexpected branch,
-local edits or divergent history before proceeding. Check CI, release notes, configuration changes and
-migrations for the target commit. Confirm that you have a recoverable backup.
-
-### 2. Pause writes and back up
-
-Pause submissions, retries and configuration changes. Drain in-flight work. Arrange durable buffering of
-provider events or confirm that provider retries cover the outage. Stop services using the current Compose file.
-
-```bash
-sudo docker compose stop web worker &&
-sudo docker compose ps -a
-```
-
-Check that no other Workers consume the same queues. Back up the entire PostgreSQL database including
-`bullmq` and `envoy_meta`, object storage, production configuration and every encryption key version.
-Keep backups secure outside the checkout and verify restoration in isolation.
-
-### 3. Update the checkout and configuration
-
-```bash
-git merge --ff-only "$target" &&
-sh scripts/check-deployment-source.sh
-```
-
-Merge required settings from the new `.env.example` manually. Preserve the database connection, storage
-bucket and prefix, session secret and encryption keys. Match storage, attachment and reader policies
-across Web and Worker.
-
-### 4. Build, migrate and start
-
-```bash
-sh scripts/check-deployment-source.sh &&
-sudo docker compose config --quiet &&
+git switch main &&
+git pull --ff-only origin main &&
 sudo docker compose build web &&
+sudo docker compose stop web worker &&
 sudo docker compose run --rm --no-deps migrate &&
 sudo docker compose up -d --no-deps --force-recreate web worker
 ```
 
-Build the shared image once. The migration task verifies applied migrations and runs pending ones.
-Both processes start only after migration succeeds. Run the [deployment checks](#deployment-checks)
-before reopening traffic, then confirm that buffered events and queued work are draining.
+Downtime starts after the build succeeds. If migration fails, services stay stopped. Fix the issue and rerun the commands. See [deployment checks](#deployment-checks).
 
 ## Configuration only
 
 Use this procedure when code, image and database schema are unchanged. Back up and edit `.env.production`.
-For shared policy changes, pause writes, drain work and stop both services as in the upgrade procedure.
+For shared policy changes, pause writes, drain work and stop both services.
 Recreate the containers to load the new environment.
 
 ```bash
@@ -151,14 +101,6 @@ See [troubleshooting](OPERATIONS.md#troubleshooting) for failed checks.
 
 ## Recovery after a failed upgrade
 
-- **Build or configuration failure before migration.** Fix the issue and retry the build. To revert,
-  restore the previous configuration, run `git switch --detach "$previous"` to check out the recorded commit,
-  then build, start and verify as for a first deployment. Realign the deployment branch with the running
-  release before the next upgrade.
-- **Migration started or deployment checks failed.** Keep traffic paused, stop any running Web and Worker
-  containers, save migration output and logs, and inspect the database state. Prefer a forward fix.
-  Revert as above only if the previous release supports the current schema, migration history and queued
-  data. Never rewrite migrations or bypass checksums.
-- **Data recovery required.** Restore a consistent set of database, objects and keys in isolation first.
-  Reconcile outstanding sends using original idempotency keys and provider receipts to avoid duplicate
-  delivery. See [operations](OPERATIONS.md#recovery).
+A failed build leaves the running services untouched. Once migration starts, prefer a forward fix.
+Roll back only if the previous release supports the current database and queues. After restoring a backup,
+reconcile pending sends against provider receipts to prevent duplicate delivery. See [recovery](OPERATIONS.md#recovery).
