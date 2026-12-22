@@ -67,12 +67,12 @@ ENVOY_URL=http://localhost:6178 node examples/service-mail.mjs discover
 
 ## 文档导航
 
-| 任务       | 中文指南                                                 | 英文参考                                                                  |
-| ---------- | -------------------------------------------------------- | ------------------------------------------------------------------------- |
-| 接入服务   | [邮件 API 与回调](docs/zh-CN/api.md)                     | [完整 API 契约](docs/API.md) · [示例](examples/)                          |
-| 部署与维护 | [生产部署](docs/zh-CN/deployment.md)                     | [部署](docs/DEPLOYMENT.md)                                                |
-| 日常运维   | [运行与恢复](docs/zh-CN/operations.md)                   | [操作手册](docs/OPERATIONS.md) · [投递诊断](docs/MAIL_DIAGNOSTICS.md)     |
-| 内容安全   | [附件、正文与阅读会话](docs/zh-CN/api.md#附件与阅读会话) | [附件安全](docs/ATTACHMENT-SAFETY.md) · [邮件阅读器](docs/MAIL_READER.md) |
-| 参与开发   | [架构与贡献](docs/zh-CN/contributing.md)                 | [架构](docs/ARCHITECTURE.md) · [贡献指南](CONTRIBUTING.md)                |
+| 任务       | 中文指南                                                                             | 英文参考                                                                  |
+| ---------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| 接入服务   | [邮件 API 与回调](docs/zh-CN/api.md)                                                 | [完整 API 契约](docs/API.md) · [示例](examples/)                          |
+| 部署与维护 | [生产部署](docs/zh-CN/deployment.md) · [升级](docs/zh-CN/deployment.md#升级现有部署) | [部署](docs/DEPLOYMENT.md)                                                |
+| 日常运维   | [运行与恢复](docs/zh-CN/operations.md)                                               | [操作手册](docs/OPERATIONS.md) · [投递诊断](docs/MAIL_DIAGNOSTICS.md)     |
+| 内容安全   | [附件、正文与阅读会话](docs/zh-CN/api.md#附件与阅读会话)                             | [附件安全](docs/ATTACHMENT-SAFETY.md) · [邮件阅读器](docs/MAIL_READER.md) |
+| 参与开发   | [架构与贡献](docs/zh-CN/contributing.md)                                             | [架构](docs/ARCHITECTURE.md) · [贡献指南](CONTRIBUTING.md)                |
 
 请按[安全政策](SECURITY.md)私下报告漏洞，并遵守[行为准则](CODE_OF_CONDUCT.md)。本项目采用 [MIT 许可证](LICENSE)。

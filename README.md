@@ -78,12 +78,12 @@ original receipt before taking further action. A missing receipt does not prove 
 
 ## Documentation
 
-| I want to…         | Start here                                                                                                                   |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| Integrate the API  | [HTTP contract](docs/API.md) · [Mail and callbacks](examples/service-mail.mjs) · [Attachments](examples/attachment-mail.mjs) |
-| Handle mail safely | [Attachment policies](docs/ATTACHMENT-SAFETY.md) · [Hosted reader and inbound content](docs/MAIL_READER.md)                  |
-| Run in production  | [Deployment](docs/DEPLOYMENT.md) · [Operations](docs/OPERATIONS.md)                                                          |
-| Diagnose a failure | [Delivery diagnostics](docs/MAIL_DIAGNOSTICS.md) · [JSON schemas](docs/contracts/)                                           |
-| Work on Envoy      | [Architecture](docs/ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md)               |
+| I want to…         | Start here                                                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Integrate the API  | [HTTP contract](docs/API.md) · [Mail and callbacks](examples/service-mail.mjs) · [Attachments](examples/attachment-mail.mjs)       |
+| Handle mail safely | [Attachment policies](docs/ATTACHMENT-SAFETY.md) · [Hosted reader and inbound content](docs/MAIL_READER.md)                        |
+| Run in production  | [Deployment](docs/DEPLOYMENT.md) · [Upgrade](docs/DEPLOYMENT.md#upgrade-an-existing-deployment) · [Operations](docs/OPERATIONS.md) |
+| Diagnose a failure | [Delivery diagnostics](docs/MAIL_DIAGNOSTICS.md) · [JSON schemas](docs/contracts/)                                                 |
+| Work on Envoy      | [Architecture](docs/ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md)                     |
 
 Report vulnerabilities privately using the [security policy](SECURITY.md). Sonaops Envoy is released under the [MIT License](LICENSE).
